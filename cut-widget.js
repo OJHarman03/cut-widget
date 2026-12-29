@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 7
+const VERSION = 8
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -13,7 +13,7 @@ const DEFAULTS = {
   tiles: {
     small: ["eaten"],
     medium: ["eaten", "active", "protein", "weight", "steps"],
-    large: ["eaten", "active", "normal", "protein", "weight", "steps", "sleep"]
+    large: ["eaten", "active", "normal", "left", "weight", "steps", "macros"]
   },
   theme: "Glass", tip: true, push: true, open: "Dashboard", avoid: "",
   goals: Object.assign({ kcal: 0, protein: 0, weight: 0, steps: 8000, bmr: 0, bmrAt: 0, min: 0 }, MINE.goals),
@@ -21,7 +21,7 @@ const DEFAULTS = {
 }
 const TILES = {
   eaten: "Calories eaten", left: "Calories left", active: "Active calories", normal: "Normal day",
-  hold: "To hold weight", protein: "Protein", carbs: "Carbs", fat: "Fat", weight: "Weight",
+  hold: "To hold weight", macros: "Protein, carbs and fat", protein: "Protein", carbs: "Carbs", fat: "Fat", weight: "Weight",
   steps: "Steps", heart: "Resting heart rate", sleep: "Sleep score and time", none: "Empty"
 }
 const THEMES = {
@@ -55,11 +55,15 @@ function load() {
     }),
     data: s.data || {}, manual: s.manual || null, last: s.last || null, hist: s.hist || {}, feel: s.feel || null, told: s.told || {}
   }
-  // version 7 added the sleep score: give it a place once, without undoing your own choices
-  if (!out.cfg.v7) {
-    out.cfg.v7 = true
-    const l = out.cfg.tiles.large = out.cfg.tiles.large.slice()
-    if (!l.includes("sleep")) { const i = l.indexOf("heart"); if (i > 0) l[i] = "sleep"; else if (l.length < 7) l.push("sleep"); else l[6] = "sleep" }
+  // version 8 layout: calories left in the protein row, and one tile for protein, carbs and fat. Done once
+  if (!out.cfg.v8) {
+    out.cfg.v8 = true
+    const l = out.cfg.tiles.large.slice(0, 7), top = l.indexOf("protein"); while (l.length < 7) l.push("none")
+    if (top > 0 && !l.includes("macros")) {
+      let spot = l.findIndex((k, n) => n > 3 && ["sleep", "left", "heart", "none"].includes(k)); if (spot < 0) spot = 6
+      l[spot] = "macros"; if (top !== spot) l[top] = l.includes("left") ? "none" : "left"
+      out.cfg.tiles.large = l
+    }
     store(out)
   } else if (a && !a.joined) store(out)
   return out
@@ -162,6 +166,7 @@ function tile(k, r) {
     case "normal": return { t: "Normal day", v: n(r.normal), s: "no exercise", f: null, c: COL.yellow }
     case "hold": return { t: "To hold", v: n(r.hold), s: "kcal today", f: null, c: COL.yellow }
     case "protein": return { t: "Protein", v: n(r.protein, x => int(x) + "g"), s: r.g.protein ? "of " + int(r.g.protein) + "g" : "today", f: share(r.protein, r.g.protein), c: COL.mint }
+    case "macros": { const g = x => x === null ? "–" : int(x); return { t: "P / C / F", v: [r.protein, r.carbs, r.fat].map(g).join("/"), s: "grams", f: null, c: COL.mint, rows: [["Protein", r.protein, COL.mint], ["Carbs", r.carbs, COL.yellow], ["Fat", r.fat, COL.orange]] } }
     case "carbs": return { t: "Carbs", v: n(r.carbs, x => int(x) + "g"), s: "today", f: null, c: COL.yellow }
     case "fat": return { t: "Fat", v: n(r.fat, x => int(x) + "g"), s: "today", f: null, c: COL.orange }
     case "weight": return { t: "Weight", v: n(r.weight, x => x.toFixed(1)), s: r.g.weight ? "kg, goal " + r.g.weight : "kg", f: null, c: COL.white }
@@ -203,7 +208,7 @@ function health(s) {
   if (d.sleep !== undefined || d.score !== undefined) ok.push("sleep")
   if (d.heart !== undefined) ok.push("heart rate")
   if (d.oxygen !== undefined) ok.push("oxygen")
-  return { bad: false, t: ok.length ? "Nothing unusual: " + ok.join(", ") : "Add last night's sleep to check it" }
+  return { bad: false, t: ok.length ? "Nothing unusual: " + ok.join(", ") : "No sleep or heart data to check yet" }
 }
 // name, what goes in it, rough kcal, rough protein. Meat, fish, rice and pasta are raw or dry weights
 const FOOD = {
@@ -389,6 +394,15 @@ function paint(family, keys, s) {
       return
     }
     box(a, b, w, h, Math.min(18, h * 0.28))
+    if (t.rows) {
+      const lh = (h - 12) / 3, z = Math.min(12.5, lh * 0.66)
+      t.rows.forEach(([n, v, c], i) => {
+        const y = b + 6 + i * lh + (lh - z * 1.3) / 2
+        text(n, a + 10, y, w * 0.56 - 10, z, "ffffff")
+        text(v === null ? "–" : int(v) + "g", a + w * 0.54, y, w * 0.46 - 10, z * 1.12, c, "r", true)
+      })
+      return
+    }
     const k = Math.min(1, h / 74), u = 10
     text(t.t, a + u, b + h * 0.12, w - u * 2, 12 * k, "ffffff")
     text(t.v, a + u, b + h * 0.31, w - u * 2, 25 * k, t.c, "l", true)
