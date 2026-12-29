@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 5
+const VERSION = 6
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -33,19 +33,49 @@ const THEMES = {
 const COL = { blue: "35c3ff", orange: "ffa565", yellow: "ffd666", mint: "9ff0cf", sky: "8fc7ff", violet: "a995ff", red: "ff93a1", white: "ffffff" }
 
 // ---------- saved settings and numbers ----------
+// Shortcuts and the app can each have their own files, so the shared copy lives in Scriptable's keychain.
+// A file is kept as a spare, and iCloud carries new numbers across if the keychain is not shared.
+const KEY = "cut-widget-state"
+const local = () => { try { return FM.fileExists(FILE) ? JSON.parse(FM.readString(FILE)) : null } catch (e) { return null } }
+const shared = () => { try { return Keychain.contains(KEY) ? JSON.parse(Keychain.get(KEY)) : null } catch (e) { return null } }
 function load() {
-  let s = {}
-  try { if (FM.fileExists(FILE)) s = JSON.parse(FM.readString(FILE)) } catch (e) {}
+  const a = local(), b = shared()
+  let s = b || a || {}
+  if (a && b && !a.joined) {
+    // first run after this change: bring the two copies together. Settings come from the one used in the app
+    const mine = config.runsInApp !== false ? a : b, other = mine === a ? b : a
+    const day = x => (x.data && x.data.at) || 0, newer = day(a) > day(b) ? a : b
+    s = Object.assign({}, other, mine, { data: newer.data, last: newer.last || a.last || b.last, manual: a.manual || b.manual, feel: a.feel || b.feel, hist: Object.assign({}, a.hist, b.hist) })
+  }
   const c = s.cfg || {}
-  return {
+  const out = {
     cfg: Object.assign({}, DEFAULTS, c, {
       tiles: Object.assign({}, DEFAULTS.tiles, c.tiles),
       goals: Object.assign({}, DEFAULTS.goals, c.goals)
     }),
     data: s.data || {}, manual: s.manual || null, last: s.last || null, hist: s.hist || {}, feel: s.feel || null, told: s.told || {}
   }
+  if (a && !a.joined) store(out)
+  return out
 }
-const store = s => FM.writeString(FILE, JSON.stringify(s))
+function store(s) {
+  const t = JSON.stringify(Object.assign({}, s, { joined: true }))
+  FM.writeString(FILE, t)
+  try { Keychain.set(KEY, t) } catch (e) {}
+}
+const cloud = () => { const f = FileManager.iCloud(); return [f, f.joinPath(f.documentsDirectory(), "cut-widget-inbox.json")] }
+function post(text) { try { const [f, p] = cloud(); f.writeString(p, JSON.stringify({ at: Date.now(), text })) } catch (e) {} }
+// pick up anything newer that another part of the phone saved
+async function sync(s) {
+  Object.assign(s, load())
+  try {
+    const [f, p] = cloud()
+    if (!f.fileExists(p)) return
+    if (!f.isFileDownloaded(p)) await f.downloadFileFromiCloud(p)
+    const m = JSON.parse(f.readString(p))
+    if (m.at > (s.data.at || 0) + 1000) { const n = receive(m.text, s, m.at); s.last = { at: m.at, text: String(m.text).slice(0, 300), n }; store(s) }
+  } catch (e) {}
+}
 const dayKey = d => d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate()
 
 const dnum = id => { const p = id.split("-"); return Math.round(Date.UTC(+p[0], p[1] - 1, +p[2]) / 864e5) }
@@ -60,7 +90,8 @@ function toNum(t) {
   const n = parseFloat(v)
   return isFinite(n) ? n : null
 }
-function receive(text, s) {
+function receive(text, s, at) {
+  at = at || Date.now()
   const out = {}
   for (const line of String(text).split(/\r?\n/)) {
     const m = line.match(/^\s*([a-z]+)\s*[=:]\s*(.*)$/i)
@@ -82,8 +113,8 @@ function receive(text, s) {
   else if (out.sleep > 24) out.sleep /= 60
   if (out.sleep !== undefined && (out.sleep <= 0 || out.sleep > 24)) delete out.sleep
   for (const k of ["weight", "heart"]) if (out[k] === undefined && had[k] !== undefined) out[k] = had[k]
-  s.data = { values: out, at: Date.now(), raw: String(text).slice(0, 600) }
-  const id = dayKey(new Date()), keep = s.hist[id] || {}
+  s.data = { values: out, at, raw: String(text).slice(0, 600) }
+  const id = dayKey(new Date(at)), keep = s.hist[id] || {}
   for (const k of ["heart", "sleep", "weight", "eaten", "protein", "oxygen"]) if (out[k] !== undefined) keep[k] = out[k]
   s.hist[id] = keep
   const ids = Object.keys(s.hist); if (ids.length > 60) ids.sort((a, b) => dnum(a) - dnum(b)).slice(0, -60).forEach(k => delete s.hist[k])
@@ -400,6 +431,7 @@ async function feeling(s) {
 }
 async function menu(s) {
   for (;;) {
+    await sync(s)
     const c = s.cfg, r = readings(s)
     const i = await pick("Cut widget", ["Preview", "How do I feel?", "What should I do now?", "Choose tiles", "Look: " + c.theme, "Targets", "Type in my weight", "Type in overnight oxygen", "Foods to avoid: " + (c.avoid || "none"), "Coach on widget: " + (c.tip ? "on" : "off"), "Notifications: " + (c.push ? "on" : "off"), "Tapping opens: " + c.open, "Check my data", "Reset settings"], "Version " + VERSION)
     if (i < 0) return
@@ -437,6 +469,7 @@ async function menu(s) {
 
 // ---------- start ----------
 const state = load()
+if (config.runsInWidget) await sync(state)
 // a Shortcut can hand the numbers over as text, a list, a dictionary or a text file
 function asText(v) {
   if (v === null || v === undefined || v === "") return null
@@ -454,9 +487,10 @@ if (config.runsInWidget) {
   Script.setWidget(build(f, keysFor(f, state, args.widgetParameter), state))
 } else if (sent) {
   const n = receive(sent, state)
+  post(sent)
   state.last = { at: Date.now(), text: sent.slice(0, 300), n }; store(state)
   await notify(state)
-  Script.setShortcutOutput(n + " readings saved")
+  Script.setShortcutOutput(n + (n === 1 ? " reading saved" : " readings saved"))
 } else if (args.queryParameters && args.queryParameters.show === "why") await why(state)
 else if (inApp) await menu(state)
 else {
