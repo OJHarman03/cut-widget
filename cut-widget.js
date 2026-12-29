@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 6
+const VERSION = 7
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -13,7 +13,7 @@ const DEFAULTS = {
   tiles: {
     small: ["eaten"],
     medium: ["eaten", "active", "protein", "weight", "steps"],
-    large: ["eaten", "active", "normal", "protein", "weight", "steps", "heart"]
+    large: ["eaten", "active", "normal", "protein", "weight", "steps", "sleep"]
   },
   theme: "Glass", tip: true, push: true, open: "Dashboard", avoid: "",
   goals: Object.assign({ kcal: 0, protein: 0, weight: 0, steps: 8000, bmr: 0, bmrAt: 0, min: 0 }, MINE.goals),
@@ -22,7 +22,7 @@ const DEFAULTS = {
 const TILES = {
   eaten: "Calories eaten", left: "Calories left", active: "Active calories", normal: "Normal day",
   hold: "To hold weight", protein: "Protein", carbs: "Carbs", fat: "Fat", weight: "Weight",
-  steps: "Steps", heart: "Resting heart rate", sleep: "Sleep", none: "Empty"
+  steps: "Steps", heart: "Resting heart rate", sleep: "Sleep score and time", none: "Empty"
 }
 const THEMES = {
   Glass: { base: "071019", blobs: [["1593b8", 0.1, 0, 0.75], ["b8543a", 1, 0.3, 0.7], ["1c4fae", 0, 0.85, 0.8], ["0f8a78", 1, 1, 0.6]] },
@@ -55,7 +55,13 @@ function load() {
     }),
     data: s.data || {}, manual: s.manual || null, last: s.last || null, hist: s.hist || {}, feel: s.feel || null, told: s.told || {}
   }
-  if (a && !a.joined) store(out)
+  // version 7 added the sleep score: give it a place once, without undoing your own choices
+  if (!out.cfg.v7) {
+    out.cfg.v7 = true
+    const l = out.cfg.tiles.large = out.cfg.tiles.large.slice()
+    if (!l.includes("sleep")) { const i = l.indexOf("heart"); if (i > 0) l[i] = "sleep"; else if (l.length < 7) l.push("sleep"); else l[6] = "sleep" }
+    store(out)
+  } else if (a && !a.joined) store(out)
   return out
 }
 function store(s) {
@@ -115,7 +121,9 @@ function receive(text, s, at) {
   for (const k of ["weight", "heart"]) if (out[k] === undefined && had[k] !== undefined) out[k] = had[k]
   s.data = { values: out, at, raw: String(text).slice(0, 600) }
   const id = dayKey(new Date(at)), keep = s.hist[id] || {}
-  for (const k of ["heart", "sleep", "weight", "eaten", "protein", "oxygen"]) if (out[k] !== undefined) keep[k] = out[k]
+  // remember when calories went up, so the coach knows which meals you have had
+  if (out.eaten > (keep.eaten || 0)) { const d = new Date(at); (keep.ate = keep.ate || []).push([d.getHours() + d.getMinutes() / 60, Math.round(out.eaten - (keep.eaten || 0))]) }
+  for (const k of ["heart", "sleep", "score", "weight", "eaten", "protein", "oxygen"]) if (out[k] !== undefined) keep[k] = out[k]
   s.hist[id] = keep
   const ids = Object.keys(s.hist); if (ids.length > 60) ids.sort((a, b) => dnum(a) - dnum(b)).slice(0, -60).forEach(k => delete s.hist[k])
   // a new reading from the scales replaces a weight typed by hand
@@ -130,16 +138,18 @@ function readings(s) {
   const at = s.data && s.data.at ? new Date(s.data.at) : null
   const fresh = !!at && dayKey(at) === dayKey(now)
   const t = k => fresh && v[k] !== undefined ? v[k] : null
+  const today = s.hist[dayKey(now)] || {}, own = k => today[k] !== undefined ? today[k] : null
   const weight = s.manual ? s.manual.kg : v.weight !== undefined ? v.weight : null
   const normal = g.bmr ? Math.round((g.bmr + (weight && g.bmrAt ? 10 * (weight - g.bmrAt) : 0)) * 1.2 / 10) * 10 : null
   const active = t("active")
   const hold = normal === null ? null : Math.round((normal + (active || 0)) / 10) * 10
   return {
-    at, fresh, hour: now.getHours(), weight, normal, active, hold, eaten: t("eaten"), protein: t("protein"),
-    carbs: t("carbs"), fat: t("fat"), steps: t("steps"), sleep: t("sleep"),
+    at, fresh, hour: now.getHours() + now.getMinutes() / 60, ate: today.ate || [], score: own("score"), weight, normal, active, hold, eaten: t("eaten"), protein: t("protein"),
+    carbs: t("carbs"), fat: t("fat"), steps: t("steps"), sleep: own("sleep"),
     heart: v.heart !== undefined ? v.heart : null, target: g.kcal || hold, g
   }
 }
+const hm = x => { const m = Math.round(x * 60); return Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m" }
 const int = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",")
 function tile(k, r) {
   const n = (x, f) => x === null ? "–" : f ? f(x) : int(x)
@@ -157,7 +167,7 @@ function tile(k, r) {
     case "weight": return { t: "Weight", v: n(r.weight, x => x.toFixed(1)), s: r.g.weight ? "kg, goal " + r.g.weight : "kg", f: null, c: COL.white }
     case "steps": return { t: "Steps", v: n(r.steps), s: r.g.steps ? "of " + int(r.g.steps) : "today", f: share(r.steps, r.g.steps), c: COL.sky }
     case "heart": return { t: "Resting HR", v: n(r.heart), s: "bpm", f: null, c: COL.red }
-    case "sleep": return { t: "Sleep", v: n(r.sleep, x => x.toFixed(1) + "h"), s: "last night", f: share(r.sleep, 8), c: COL.violet }
+    case "sleep": return r.score !== null ? { t: "Sleep", v: int(r.score), s: r.sleep !== null ? hm(r.sleep) : "score", f: r.score / 100, c: COL.violet } : { t: "Sleep", v: n(r.sleep, hm), s: r.sleep !== null ? "last night" : "not added", f: share(r.sleep, 8), c: COL.violet }
   }
   return null
 }
@@ -177,48 +187,126 @@ function concerns(s) {
   if (h && h.heart >= usual + 2 * sd) out.push({ k: "heart", t: "Resting heart rate " + Math.round(h.heart) + ", usually " + Math.round(usual), why: "Poor sleep, alcohol, stress, a hard session or an illness starting can all raise it. Take training easy today, drink plenty and get an early night. If it stays high for several days or you feel unwell, speak to your GP or 111." })
   const sl = H.filter(d => d.n === t && d.sleep !== undefined).pop()
   if (sl && sl.sleep < 6) out.push({ k: "sleep", t: "Only " + sl.sleep.toFixed(1) + "h sleep last night", why: "One short night is normal and you will be hungrier than usual. Stick to planned meals, drop a set or two if you train, and stop caffeine after lunch." })
+  const sc = H.filter(d => d.n === t && d.score !== undefined).pop()
+  if (sc && sc.score < 60 && !(sl && sl.sleep < 6)) out.push({ k: "score", t: "Sleep score " + Math.round(sc.score) + ", poor night", why: "Garmin counts anything under 60 as poor. One bad night is normal. Eat as planned, drop a set or two if you train and get to bed earlier tonight." })
   const wk = (a, b) => H.filter(d => d.n > a && d.n <= b && d.weight).map(d => d.weight), w1 = wk(t - 7, t), w0 = wk(t - 14, t - 7)
   if (w1.length > 2 && w0.length > 2 && (mean(w0) - mean(w1)) / mean(w0) > 0.01) out.push({ k: "weight", t: "Losing weight too fast", why: "You are down " + (mean(w0) - mean(w1)).toFixed(1) + " kg on last week, over 1% of your bodyweight. Unless it is the first week of your cut, eat about 200 to 300 kcal more a day to protect your strength." })
   const min = s.cfg.goals.min, low = min ? H.filter(d => d.n < t && d.n >= t - 3 && d.eaten && d.eaten < min) : []
   if (low.length > 1) out.push({ k: "low", t: "Under your minimum " + low.length + " days", why: low.length + " of the last 3 days were under " + int(min) + " kcal. Either food is missing from Cronometer or you need to eat more." })
   return out
 }
-// each food has the words used to skip it if you list it under foods to avoid
-const FOOD = {
-  protein: ["Chicken breast and rice", "Skyr with berries", "Tuna on toast", "Eggs on toast", "Whey shake and a banana", "Prawn stir fry", "Tofu noodles"],
-  lean: ["Chicken and a big salad", "White fish and veg", "0% yoghurt and berries", "Prawns and stir fry veg", "Egg white omelette", "Tofu and greens"],
-  meal: ["Chicken, rice and veg", "Lean mince chilli and rice", "Salmon and potatoes", "Turkey pasta", "Bean chilli and rice"],
-  easy: ["Porridge and a banana", "Eggs on toast", "Jacket potato and tuna", "Chicken soup and bread", "Beans on toast"],
-  morning: ["Porridge with whey", "Eggs on toast", "Skyr, oats and berries", "Overnight oats"]
+// the line that is always on the large widget. It only claims what it could check today
+function health(s) {
+  const c = concerns(s)
+  if (c.length) return { bad: true, t: c[0].t + (c.length > 1 ? " +" + (c.length - 1) : "") }
+  const d = s.hist[dayKey(new Date())] || {}, ok = []
+  if (d.sleep !== undefined || d.score !== undefined) ok.push("sleep")
+  if (d.heart !== undefined) ok.push("heart rate")
+  if (d.oxygen !== undefined) ok.push("oxygen")
+  return { bad: false, t: ok.length ? "Nothing unusual: " + ok.join(", ") : "Add last night's sleep to check it" }
 }
-const ALSO = { fish: "tuna|salmon|prawn|fish", seafood: "tuna|salmon|prawn|fish", meat: "chicken|turkey|mince|salmon|tuna|fish|prawn", dairy: "skyr|yoghurt|whey", milk: "skyr|yoghurt|whey|porridge|oats", gluten: "toast|bread|pasta|noodles|porridge|oats", egg: "egg", eggs: "egg", soy: "tofu|stir fry", shellfish: "prawn" }
-function food(kind, s) {
-  const bad = String(s.cfg.avoid || "").toLowerCase().split(/[^a-z]+/).filter(x => x.length > 2).map(x => ALSO[x] || x.replace(/s$/, ""))
-  const ok = FOOD[kind].filter(f => !bad.some(b => new RegExp(b).test(f.toLowerCase())))
-  const d = new Date(); return ok.length ? ok[(d.getDate() + Math.floor(d.getHours() / 5)) % ok.length] : "Your usual choice"
+// name, what goes in it, rough kcal, rough protein. Meat, fish, rice and pasta are raw or dry weights
+const FOOD = {
+  Breakfast: [
+    ["Porridge, whey, banana", "60g oats, 250ml semi-skimmed milk, 1 scoop whey, 1 banana", 560, 40],
+    ["Eggs on toast", "3 eggs, 2 slices toast, a little butter", 430, 27],
+    ["Skyr, oats and berries", "250g skyr, 40g oats, a handful of berries", 350, 32],
+    ["Tofu scramble, toast", "200g firm tofu, 2 slices toast, tomatoes", 460, 35]],
+  Lunch: [
+    ["Chicken salad wrap", "150g chicken breast, 1 large wrap, salad, light mayo", 430, 43],
+    ["Tuna jacket potato", "300g potato, 1 tin tuna, light mayo, salad", 410, 32],
+    ["Chicken and rice box", "180g chicken breast, 75g rice, veg", 500, 52],
+    ["Eggs on toast and skyr", "3 eggs, 2 slices toast, 150g skyr", 525, 43],
+    ["Tofu rice box", "200g firm tofu, 75g rice, veg", 560, 35]],
+  Tea: [
+    ["Chicken, rice and veg", "200g chicken breast, 90g rice, 150g veg, 1 tbsp oil", 700, 58],
+    ["Beef chilli and rice", "175g 5% beef mince, half a tin kidney beans, chopped tomatoes, 75g rice", 685, 54],
+    ["Salmon, potatoes, greens", "1 salmon fillet, 350g potatoes, greens", 590, 38],
+    ["Turkey pasta bolognese", "200g turkey breast mince, 90g pasta, chopped tomatoes", 635, 59],
+    ["Steak, potatoes, veg", "200g sirloin, 350g potatoes, veg", 650, 55],
+    ["Chicken fajitas", "200g chicken breast, 2 wraps, peppers, onion, salsa", 740, 62],
+    ["Prawn noodle stir fry", "200g cooked prawns, 100g noodles, veg, soy sauce", 650, 47],
+    ["Tofu, rice and greens", "250g firm tofu, 80g rice, greens", 700, 43],
+    ["Chicken, new potatoes", "200g chicken breast, 200g potatoes, big salad", 465, 53],
+    ["Cod, potatoes and veg", "200g cod, 250g potatoes, veg", 440, 45],
+    ["Omelette, toast, salad", "3 eggs, 100g cottage cheese, 2 slices toast, salad", 485, 38]],
+  Supper: [
+    ["Skyr and berries", "200g skyr, a handful of berries", 170, 22],
+    ["Whey with milk", "1 scoop whey, 300ml semi-skimmed milk", 265, 33],
+    ["Cottage cheese on toast", "150g cottage cheese, 2 slices toast", 300, 25],
+    ["Skyr, oats, peanut butter", "200g skyr, 40g oats, 15g peanut butter", 370, 30],
+    ["Two boiled eggs", "2 eggs", 130, 13],
+    ["Edamame", "150g edamame beans", 180, 17]],
+  easy: [
+    ["Porridge and a banana", "50g oats, milk, 1 banana", 380, 14],
+    ["Eggs on toast", "2 eggs, 2 slices toast", 340, 21],
+    ["Chicken soup and bread", "1 tin chicken soup, 2 slices bread", 400, 18],
+    ["Beans on toast", "1 tin beans, 2 slices toast", 510, 27],
+    ["Rice, tofu and veg", "60g rice, 100g firm tofu, veg", 380, 20]]
+}
+const MEAT = "chicken|turkey|beef|steak|mince|sirloin", FISH = "tuna|salmon|prawn|cod|fish", DAIRY = "skyr|yoghurt|whey|milk|cheese|butter"
+const ALSO = {
+  fish: FISH, seafood: FISH, shellfish: "prawn", meat: MEAT, dairy: DAIRY, lactose: DAIRY, milk: DAIRY,
+  gluten: "toast|bread|pasta|noodle|oats|porridge|wrap|soup|soy sauce", wheat: "toast|bread|pasta|noodle|wrap|soup|soy sauce", egg: "egg|omelette|mayo|noodle", eggs: "egg|omelette|mayo|noodle",
+  soy: "tofu|soy|edamame", soya: "tofu|soy|edamame", nuts: "peanut", nut: "peanut", vegetarian: MEAT + "|" + FISH, veggie: MEAT + "|" + FISH, vegan: MEAT + "|" + FISH + "|" + DAIRY + "|egg|omelette|mayo", redmeat: "beef|steak|mince|sirloin", beef: "beef|steak|sirloin"
+}
+// the food in this group that best fits the calories and protein left. It stays the same all day
+function food(group, s, kcal, protein) {
+  const bad = String(s.cfg.avoid || "").toLowerCase().split(/[^a-z]+/).filter(x => x.length > 2).map(x => ALSO[x] || x.replace(/(oe)?s$/, m => m === "oes" ? "o" : ""))
+  const ok = FOOD[group].filter(f => !bad.some(b => new RegExp(b).test((f[0] + " " + f[1]).toLowerCase())))
+  if (!ok.length) return null
+  const gap = f => Math.abs(f[2] - kcal) + 5 * Math.max(0, (protein || 0) - f[3])
+  const best = kcal ? ok.slice().sort((a, b) => gap(a) - gap(b)).slice(0, 4) : ok
+  const f = best[dnum(dayKey(new Date())) % best.length]
+  return { name: f[0], what: f[1], kcal: f[2], protein: f[3] }
+}
+// which meal comes next, from the clock and from when your calories last went up
+function nextMeal(r) {
+  const had = (from, min) => r.ate.some(([h, k]) => h >= from && k >= min), h = r.hour
+  if (h < 4 || h >= 22) return null
+  if (h < 10.5 && !had(4, 150)) return "Breakfast"
+  if (h < 14.5 && !had(11.5, 250)) return "Lunch"
+  if (h < 21.5 && !had(16.5, 300)) return "Tea"
+  return "Supper"
+}
+function mealPlan(s, r) {
+  const slot = nextMeal(r)
+  if (!slot) return null
+  const left = r.target ? r.target - (r.eaten || 0) : null, pLeft = r.g.protein ? Math.max(0, r.g.protein - (r.protein || 0)) : 0
+  // breakfast and lunch take a share. Tea takes the rest, keeping some back for supper
+  const share = { Breakfast: 0.25, Lunch: 0.38, Tea: left > 700 ? 0.7 : 1, Supper: 1 }[slot]
+  const kcal = left === null ? 0 : Math.max({ Breakfast: 350, Lunch: 400, Tea: 440, Supper: 130 }[slot], left * share)
+  const f = food(slot, s, kcal, Math.min(60, pLeft * { Breakfast: 0.25, Lunch: 0.35, Tea: 0.7, Supper: 1 }[slot]))
+  return { slot, left, pLeft, f, spare: left === null || !f ? null : left - f.kcal }
 }
 const FEEL = { good: "Good", stressed: "Stressed", tired: "Tired", hungry: "Hungry", sore: "Sore", ill: "Ill" }
 function coach(s, r) {
-  const m = (k, t, d, why) => ({ k, t, d, why: why || d }), h = r.hour, c = concerns(s).map(x => x.k)
+  const m = (k, t, d, why) => ({ k, t, d, why: why || d }), h = r.hour, c = concerns(s).map(x => x.k), plan = mealPlan(s, r)
+  const eat = (g, end) => { const f = g ? food(g, s) : plan && plan.f; return f ? f.name + (end || "") : "Something light you like" }
+  const nextUp = plan && plan.f ? plan.slot + ": " + plan.f.name : "A light meal if you are hungry"
   const feel = s.feel && s.feel.day === dayKey(new Date()) ? s.feel.k : null
   const left = r.g.kcal && r.eaten !== null ? r.g.kcal - r.eaten : null, p = r.g.protein && r.protein !== null ? r.g.protein - r.protein : null
-  if (feel === "ill") return m("ill", "Rest today, no training", "Fluids, then " + food("easy", s).toLowerCase(), "Skip training until you feel better and do not cut calories while ill. Eat what you can manage. If you get worse or are worried, contact 111 or your GP. For chest pain, fainting or severe breathlessness, call 999.")
+  if (feel === "ill") return m("ill", "Rest today, no training", "Fluids, then " + eat("easy").toLowerCase(), "Skip training until you feel better and do not cut calories while ill. Eat what you can manage. If you get worse or are worried, contact 111 or your GP. For chest pain, fainting or severe breathlessness, call 999.")
   if (left !== null && left < 0) return m("over", "Over by " + int(-left) + " kcal", "Leave it there. Normal eating tomorrow", "One day over will not undo your progress. Do not skip meals tomorrow to make up for it.")
-  if (r.eaten && r.g.min && r.eaten < r.g.min && h >= 20) return m("min", "Eat " + int(r.g.min - r.eaten) + " kcal more tonight", food("meal", s), "You are under your calorie minimum. Under-eating is the quickest way to lose strength on a cut.")
-  if (feel === "stressed") return m("stressed", "Stressed: eat a proper meal", food("easy", s) + ", then a 20 min walk", "Food will not fix stress, but skipping meals and extra caffeine make it worse. Have a normal meal with carbs and protein, take a 20 minute walk, and keep training to your main lift if you still want to go.")
-  if (feel === "tired" || c.includes("sleep") || c.includes("heart")) return m("tired", "Take it easier today", food("protein", s) + ". No caffeine after lunch", "Your body looks under-recovered or you said you are tired. Train if you feel fine, but drop a set or two. Eat your normal calories and aim for bed an hour earlier.")
-  if (feel === "hungry") return m("hungry", "Hungry: go for volume", food("lean", s), "Lean protein and a lot of veg fills you up for few calories. If you are hungry every day, your calories are probably too low.")
-  if (feel === "sore") return m("sore", "Sore: move, don't max out", food("protein", s) + " and a walk", "Normal muscle soreness is fine to train around, so work a different muscle group. Sharp or joint pain is different: stop and get it checked.")
+  if (r.eaten && r.g.min && r.eaten < r.g.min && h >= 20) return m("min", "Eat " + int(r.g.min - r.eaten) + " kcal more tonight", nextUp, "You are under your calorie minimum. Under-eating is the quickest way to lose strength on a cut.")
+  if (feel === "stressed") return m("stressed", "Stressed: eat a proper meal", nextUp + ", then a walk", "Food will not fix stress, but skipping meals and extra caffeine make it worse. Have a normal meal with carbs and protein, take a 20 minute walk, and keep training to your main lift if you still want to go.")
+  if (feel === "tired") return m("tired", "Take it easier today", nextUp, "You said you are tired. Train if you feel fine, but drop a set or two. No caffeine after lunch, eat your normal calories and aim for bed an hour earlier.")
+  if (feel === "sore") return m("sore", "Sore: move, don't max out", nextUp, "Normal muscle soreness is fine to train around, so work a different muscle group. Sharp or joint pain is different: stop and get it checked.")
   if (!r.at) return m("setup", "Waiting for your data", "Run the Cut data shortcut")
-  if (!r.fresh) return m("stale", "Not updated today", "Open and close Cronometer to update")
-  if (!r.eaten) return h < 11 ? m("breakfast", "Start with protein", food("morning", s)) : m("nolog", "No food logged yet", "Add what you've had to Cronometer")
-  if (left !== null && left > 700 && h >= 18) return m("eat", int(left) + " kcal still to eat", food("meal", s), "Have a proper meal, not a snack. Under-eating will cost you strength.")
-  if (left !== null && left < 350 && h < 21) return m("tight", int(left) + " kcal left", food("lean", s), "Keep it lean and pile on the veg so you stay full.")
-  if (r.fat !== null && r.eaten > 1000 && r.fat * 9 / r.eaten > 0.4) return m("fat", "Fat is high today", "Go lean: " + food("lean", s).toLowerCase(), "Over 40% of today's calories are from fat. Go easy on oil, cheese and nuts for the rest of the day.")
-  if (p !== null && p >= 30 && h >= 13) return m("protein", int(p) + "g protein to go", food("protein", s), "A cooked chicken breast has about 45g, a tin of tuna 25g, 250g of skyr 27g and a scoop of whey 20 to 25g.")
-  if (r.active !== null && r.active > 500 && h < 21) return m("trained", "Big day. Refuel", food("meal", s), "You have burned a lot moving today. Get carbs and protein in your next meal.")
-  if (h >= 21) return m("night", "Kitchen closed, wind down", "Aim for 8 hours tonight")
-  return m("ok", "On track", "Next: " + food("protein", s).toLowerCase())
+  if (!plan) return m("night", "Kitchen closed, wind down", "Aim for 8 hours tonight")
+  const { slot, left: spareNow, pLeft, f, spare } = plan, done = spareNow !== null && spareNow < 130 && pLeft < 20
+  if (slot === "Supper" && (done || !r.eaten)) return r.eaten ? m("ok", "That's you done for today", "Calories and protein are covered") : m("nolog", "No food logged today", "Add what you've had to Cronometer")
+  if (!f) return m("nofood", slot + " next", "Nothing on my list fits your foods to avoid")
+  const hungry = feel === "hungry" ? " Fill half the plate with veg, it keeps you full for few calories." : ""
+  const rough = "Roughly " + f.kcal + " kcal and " + f.protein + "g protein: " + f.what + "."
+  // with nothing logged, the calories left would be a guess, so leave them out
+  if (!r.eaten) return m("meal" + slot, slot + ": " + f.name, h < 10.5 ? "About " + f.kcal + " kcal, " + f.protein + "g protein" : "No food logged yet, so this is a guess", rough + hungry + " It will fit you better once today's food is in Cronometer.")
+  const aim = r.g.kcal ? "your target" : "holding your weight"
+  const sum = spareNow < 0 ? " You are already at your calories for " + aim + ", but still have a light " + slot.toLowerCase() + "." : " You have about " + int(spareNow) + " kcal left for " + aim + (r.g.protein ? " and " + int(pLeft) + "g of protein to go" : "") + "."
+  const more = spare > 450 && slot === "Tea" ? " That leaves about " + int(spare) + " kcal, so have a bigger portion or a pudding, then supper. Do not go short, it costs you strength." : ""
+  const fat = r.fat !== null && r.eaten > 1000 && r.fat * 9 / r.eaten > 0.4 ? " Fat is over 40% of today's calories, so go easy on oil and cheese." : ""
+  const rest = c.includes("sleep") || c.includes("score") || c.includes("heart") ? " You look under-recovered, so no caffeine now and an early night." : ""
+  return m("meal" + slot, slot + ": " + f.name, "About " + f.kcal + " kcal, " + f.protein + "g protein", rough + sum + more + fat + rest + hungry)
 }
 // at most one coach message every 3 hours, and each concern once a day
 async function notify(s) {
@@ -227,7 +315,9 @@ async function notify(s) {
   const send = async (title, body) => { const n = new Notification(); n.title = title; n.body = body; n.openURL = link("why"); await n.schedule() }
   for (const c of concerns(s)) if (s.told[c.k] !== day) { s.told[c.k] = day; await send(c.t, c.why) }
   const m = coach(s, readings(s))
-  if (h >= 8 && h < 22 && !["ok", "setup", "stale"].includes(m.k) && s.told.coach !== m.k + day && now - (s.told.at || 0) > 3 * 36e5) { s.told.coach = m.k + day; s.told.at = +now; await send(m.t, m.d) }
+  // wait until the meal is near before sending it
+  const soon = { mealBreakfast: 7, mealLunch: 11.5, mealTea: 16, mealSupper: 19.5 }[m.k] || 0
+  if (h >= 8 && h < 22 && readings(s).hour >= soon && !["ok", "setup", "nofood"].includes(m.k) && s.told.coach !== m.k + day && now - (s.told.at || 0) > 3 * 36e5) { s.told.coach = m.k + day; s.told.at = +now; await send(m.t, m.d) }
   store(s)
 }
 function link(show) { const u = URLScheme.forRunningScript(); return u + (u.includes("?") ? "&" : "?") + "show=" + show }
@@ -337,11 +427,10 @@ function paint(family, keys, s) {
     list.slice(4, 7).forEach((t, i) => cell(t, M + i * (w3 + G), top + hh + G, w3, h3))
     if (cfg.tip) {
       const y = H - M - 46
-      if (bad.length) {
-        box(M, y - 36, W - M * 2, 29, 14)
-        text(bad[0].t + (bad.length > 1 ? " +" + (bad.length - 1) : ""), M + 13, y - 30, W - M * 2 - 92, 12.5, COL.red)
-        text("See why", W - M - 73, y - 30, 60, 12.5, "ffffff", "r")
-      }
+      const hl = health(s)
+      box(M, y - 36, W - M * 2, 29, 14)
+      text(hl.t, M + 13, y - 30, W - M * 2 - (hl.bad ? 92 : 26), 12.5, hl.bad ? COL.red : COL.mint)
+      if (hl.bad) text("See why", W - M - 73, y - 30, 60, 12.5, "ffffff", "r")
       box(M, y, W - M * 2, 46, 17)
       text(msg.t, M + 13, y + 6, W - M * 2 - 26, 14, "ffffff", "l", true)
       text(msg.d, M + 13, y + 24, W - M * 2 - 26, 12.5, SOFT)
@@ -349,7 +438,7 @@ function paint(family, keys, s) {
   }
   return x.getImage()
 }
-const footer = s => !s.cfg.tip ? 0 : concerns(s).length ? 90 : 54
+const footer = s => s.cfg.tip ? 90 : 0
 function build(family, keys, s) {
   const w = new ListWidget()
   w.backgroundColor = new Color((THEMES[s.cfg.theme] || THEMES.Glass).base)
@@ -433,7 +522,7 @@ async function menu(s) {
   for (;;) {
     await sync(s)
     const c = s.cfg, r = readings(s)
-    const i = await pick("Cut widget", ["Preview", "How do I feel?", "What should I do now?", "Choose tiles", "Look: " + c.theme, "Targets", "Type in my weight", "Type in overnight oxygen", "Foods to avoid: " + (c.avoid || "none"), "Coach on widget: " + (c.tip ? "on" : "off"), "Notifications: " + (c.push ? "on" : "off"), "Tapping opens: " + c.open, "Check my data", "Reset settings"], "Version " + VERSION)
+    const i = await pick("Cut widget", ["Preview", "How do I feel?", "What should I do now?", "Choose tiles", "Look: " + c.theme, "Targets", "Type in my weight", "Last night's sleep", "Foods to avoid: " + (c.avoid || "none"), "Coach on widget: " + (c.tip ? "on" : "off"), "Notifications: " + (c.push ? "on" : "off"), "Tapping opens: " + c.open, "Check my data", "Reset settings"], "Version " + VERSION)
     if (i < 0) return
     if (i === 0) { const f = await pick("Which size?", ["Small", "Medium", "Large"]); if (f >= 0) await show(["small", "medium", "large"][f], s) }
     if (i === 1) await feeling(s)
@@ -447,8 +536,18 @@ async function menu(s) {
       if (kg !== null && kg >= 30 && kg <= 300) { s.manual = { kg, seen: s.data.values ? s.data.values.weight : undefined }; store(s) }
     }
     if (i === 7) {
-      const v = await ask("Lowest oxygen last night", "In Garmin Connect, look under Pulse Ox. A percentage.", ""), n = v === undefined ? null : toNum(v), id = dayKey(new Date())
-      if (n !== null && n >= 50 && n <= 100) { s.hist[id] = Object.assign(s.hist[id] || {}, { oxygen: n }); store(s) }
+      const id = dayKey(new Date()), was = s.hist[id] || {}, a = new Alert()
+      a.title = "Last night's sleep"; a.message = "From Garmin Connect. Leave blank anything you don't have."
+      a.addTextField("Sleep score, like 80", was.score ? String(was.score) : ""); a.addTextField("Time asleep, like 7:45", was.sleep ? hm(was.sleep).replace("h ", ":").replace("m", "") : ""); a.addTextField("Lowest oxygen %, like 92", was.oxygen ? String(was.oxygen) : "")
+      a.addAction("Save"); a.addCancelAction("Cancel")
+      if (await a.presentAlert() !== -1) {
+        const f = [0, 1, 2].map(n => String(a.textFieldValue(n) || "").trim()), sc = toNum(f[0]), o = toNum(f[2]), add = {}, t = f[1].match(/^(\d{1,2})\s*[:.h ]\s*(\d{1,2})\s*m?$/i)
+        const sl = t ? +t[1] + t[2] / 60 : toNum(f[1])
+        if (sc > 0 && sc <= 100) add.score = Math.round(sc)
+        if (sl > 0 && sl <= 16) add.sleep = sl
+        if (o >= 50 && o <= 100) add.oxygen = o
+        s.hist[id] = Object.assign({}, was, add); store(s)
+      }
     }
     if (i === 8) {
       const a = new Alert(); a.title = "Foods to avoid"; a.message = "Allergies or dislikes, for example fish, dairy, eggs"; a.addTextField("Foods", c.avoid); a.addAction("Save"); a.addCancelAction("Cancel")
