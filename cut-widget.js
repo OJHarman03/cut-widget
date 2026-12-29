@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 11
+const VERSION = 12
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -57,7 +57,7 @@ function load() {
   }
   // the key and message have their own place, so an older copy of this script still running somewhere cannot wipe them
   const own = safe()
-  out.key = own.key || s.key || null; out.note = own.note || s.note || null; out.noteAt = own.noteAt || 0
+  out.key = own.key || s.key || null; out.note = [own.note, s.note].filter(x => x && x.day).sort((x, y) => y.at - x.at)[0] || null; out.noteAt = own.noteAt || 0
   if (!own.key && out.key) keepSafe(out)
   // version 8 layout: calories left in the protein row, and one tile for protein, carbs and fat. Done once
   if (!out.cfg.v8) {
@@ -113,15 +113,22 @@ function unlock(text, key) {
 async function getNote(s, force) {
   if (!s.key) return "nokey"
   if (!force && s.note && Date.now() - (s.noteAt || 0) < 20 * 60000) return "ok"
-  let res = "offline"
-  try {
-    const q = new Request(NOTE + "?t=" + Date.now()); q.timeoutInterval = 8
-    const t = await q.loadString()
-    if (!/^[A-Za-z0-9+\/=\s]{100,}$/.test(t)) return "none"
-    const n = unlock(t, s.key)
-    res = n ? "ok" : "wrongkey"
-    if (n) { if (!s.note || n.at >= s.note.at) s.note = n; s.noteAt = Date.now(); keepSafe(s) }
-  } catch (e) {}
+  // try the plain file first, then GitHub's other address
+  const from = [[NOTE + "?t=" + Date.now(), {}], ["https://api.github.com/repos/OJHarman03/cut-widget/contents/note.txt", { Accept: "application/vnd.github.raw" }]]
+  let res = "no signal"
+  for (const [url, headers] of from) {
+    try {
+      const q = new Request(url); q.timeoutInterval = 8; q.headers = headers
+      const t = String(await q.loadString()).trim(), code = q.response ? q.response.statusCode : 0
+      if (!/^[A-Za-z0-9+\/=\s]{100,}$/.test(t)) { res = "GitHub said " + code; continue }
+      const n = unlock(t, s.key)
+      if (!n) { res = "wrong key"; break }
+      if (!s.note || n.at >= s.note.at) s.note = n
+      s.noteAt = Date.now(); keepSafe(s); store(s)
+      res = "ok"; break
+    } catch (e) { res = String((e && e.message) || e || "no signal").slice(0, 60) }
+  }
+  s.noteErr = res === "ok" ? null : res
   return res
 }
 // today's message, or yesterday's until the new one arrives
@@ -197,6 +204,11 @@ function readings(s) {
     heart: v.heart !== undefined ? v.heart : null, target: g.kcal || hold, g
   }
 }
+// protein is your target. Fat is 30% of the day's calories and carbs are what is left
+function macroGoals(r) {
+  const T = r.target, P = r.g.protein, fat = T ? T * 0.3 / 9 : 0
+  return { protein: P || 0, fat, carbs: T ? Math.max(0, (T - (P || T * 0.06) * 4 - fat * 9) / 4) : 0 }
+}
 const hm = x => { const m = Math.round(x * 60); return Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m" }
 const int = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",")
 function tile(k, r) {
@@ -210,7 +222,7 @@ function tile(k, r) {
     case "normal": return { t: "Normal day", v: n(r.normal), s: "no exercise", f: null, c: COL.yellow }
     case "hold": return { t: "To hold", v: n(r.hold), s: "kcal today", f: null, c: COL.yellow }
     case "protein": return { t: "Protein", v: n(r.protein, x => int(x) + "g"), s: r.g.protein ? "of " + int(r.g.protein) + "g" : "today", f: share(r.protein, r.g.protein), c: COL.mint }
-    case "macros": { const g = x => x === null ? "–" : int(x); return { t: "P / C / F", v: [r.protein, r.carbs, r.fat].map(g).join("/"), s: "grams", f: null, c: COL.mint, rows: [["Protein", r.protein, COL.mint], ["Carbs", r.carbs, COL.yellow], ["Fat", r.fat, COL.orange]] } }
+    case "macros": { const g = x => x === null ? "–" : int(x), G = macroGoals(r); return { t: "P / C / F", v: [r.protein, r.carbs, r.fat].map(g).join("/"), s: "grams", f: null, c: COL.mint, rows: [["Protein", r.protein, COL.mint, G.protein], ["Carbs", r.carbs, COL.yellow, G.carbs], ["Fat", r.fat, COL.orange, G.fat]] } }
     case "carbs": return { t: "Carbs", v: n(r.carbs, x => int(x) + "g"), s: "today", f: null, c: COL.yellow }
     case "fat": return { t: "Fat", v: n(r.fat, x => int(x) + "g"), s: "today", f: null, c: COL.orange }
     case "weight": return { t: "Weight", v: n(r.weight, x => x.toFixed(1)), s: r.g.weight ? "kg, goal " + r.g.weight : "kg", f: null, c: COL.white }
@@ -276,7 +288,7 @@ function health(s) {
   if (d.sleep !== undefined || d.score !== undefined) ok.push("sleep")
   if (d.heart !== undefined) ok.push("heart rate")
   if (d.oxygen !== undefined) ok.push("oxygen")
-  return { bad: false, t: ok.length ? "Nothing unusual: " + ok.join(", ") : "Waiting for the health message" }
+  return { bad: false, t: ok.length ? "Nothing unusual: " + ok.join(", ") : s.noteErr ? "Health message: " + s.noteErr : "Waiting for the health message" }
 }
 // examples only, cut down by your foods to avoid
 const SOURCES = {
@@ -312,7 +324,7 @@ function mealPlan(s, r) {
   const T = r.target, P = r.g.protein, left = T ? T - (r.eaten || 0) : null, pLeft = P ? Math.max(0, P - (r.protein || 0)) : 0
   const share = { Breakfast: 0.25, Lunch: 0.35, Tea: 0.7, Supper: 1 }[slot]
   const p5 = Math.min(slot === "Supper" ? 40 : 60, Math.max(slot === "Supper" ? 15 : 25, Math.round(pLeft * share / 5) * 5)), kcal = left === null ? null : Math.max(0, Math.round(left * share / 50) * 50)
-  const done = T && r.eaten ? r.eaten / T : null, fatT = T ? T * 0.3 / 9 : 0, carbT = T ? (T - (P || T * 0.06) * 4 - fatT * 9) / 4 : 0
+  const done = T && r.eaten ? r.eaten / T : null, fatT = macroGoals(r).fat, carbT = macroGoals(r).carbs
   const off = (v, goal) => done === null || v === null || !(goal > 0) ? 0 : v / goal - done
   return { slot, left, pLeft, p5, kcal, p: off(r.protein, P), c: off(r.carbs, carbT), f: off(r.fat, fatT), carbT, fatT }
 }
@@ -433,10 +445,12 @@ function paint(family, keys, s) {
     box(a, b, w, h, Math.min(18, h * 0.28))
     if (t.rows) {
       const lh = (h - 12) / 3, z = Math.min(12.5, lh * 0.66)
-      t.rows.forEach(([n, v, c], i) => {
-        const y = b + 6 + i * lh + (lh - z * 1.3) / 2
-        text(n, a + 10, y, w * 0.56 - 10, z, "ffffff")
-        text(v === null ? "–" : int(v) + "g", a + w * 0.54, y, w * 0.46 - 10, z * 1.12, c, "r", true)
+      const tight = w < 110, goals = t.rows.some(q => q[3] > 0), gw = goals ? w * 0.27 : 0, pad = tight ? 8 : 10
+      t.rows.forEach(([n, v, c, goal], i) => {
+        const y = b + 6 + i * lh + (lh - z * 1.3) / 2, x0 = a + w - pad - gw
+        text(goals && tight ? n.slice(0, 4) : n, a + pad, y, w * (goals ? 0.4 : 0.56) - pad, z, "ffffff")
+        text(v === null ? "–" : int(v) + (goals ? "" : "g"), a + w * (goals ? 0.4 : 0.54), y, x0 - a - w * (goals ? 0.4 : 0.54), z * 1.12, c, "r", true)
+        if (goal > 0) text("/" + int(goal), x0, y, gw, z, SOFT)
       })
       return
     }
@@ -475,7 +489,10 @@ function paint(family, keys, s) {
       text(t.s, a + 11, b + h / 2 + 1, w * 0.5 - 11, 10.5, SOFT)
       text(t.v, a + w * 0.55, b + h / 2 - 14, w * 0.45 - 11, 23, t.c, "r", true)
     })
-    list.slice(4, 7).forEach((t, i) => cell(t, M + i * (w3 + G), top + hh + G, w3, h3))
+    // the protein, carbs and fat tile needs more room than the others
+    const low = list.slice(4, 7), wide = low.map(t => t && t.rows ? 1.5 : 1), unit = (W - M * 2 - G * 2) / (wide.reduce((p, q) => p + q, 0) + 3 - low.length)
+    let at = M
+    low.forEach((t, i) => { cell(t, at, top + hh + G, unit * wide[i], h3); at += unit * wide[i] + G })
     if (cfg.tip) {
       const y = H - M - 46
       const hl = health(s)
@@ -572,8 +589,8 @@ async function pasteIn(s) {
   if (key) {
     s.key = key[1]; s.noteAt = 0; keepSafe(s); store(s)
     const got = await getNote(s, true)
-    a.title = got === "wrongkey" ? "That key doesn't fit" : "Key saved"
-    a.message = got === "ok" ? "Today's message: " + s.note.title : got === "wrongkey" ? "Copy the whole key from Claude and try again." : "No message yet. It will appear after the next morning check."
+    a.title = got === "wrong key" ? "That key doesn't fit" : "Key saved"
+    a.message = got === "ok" ? "Today's message: " + s.note.title : got === "wrong key" ? "Copy the whole key from Claude and try again." : "But I could not get the message: " + got + ". It will keep trying."
     a.addAction("OK"); await a.presentAlert(); return
   }
   for (const line of t.split(/\r?\n/)) {
@@ -639,7 +656,7 @@ async function menu(s) {
       const a = new Alert(), l = s.last, when = l ? new Date(l.at).toLocaleTimeString() : ""
       a.title = r.at ? "Last sent " + r.at.toLocaleString() : l ? "Shortcut ran at " + when : "Nothing sent yet"
       a.message = l && !l.n ? (l.text ? "It sent this, but I could not find any numbers:\n" + l.text : "It ran, but no text was attached to Run Script.") : r.at ? s.data.raw : "The shortcut has not reached this script yet."
-      a.message += "\n\nHealth message: " + (!s.key ? "no key saved" : s.note ? s.note.title + " (" + s.note.day + ")" : "key saved, no message yet")
+      a.message += "\n\nHealth message: " + (!s.key ? "no key saved" : s.note ? s.note.title + " (" + s.note.day + ")" : "key saved, but no message: " + (s.noteErr || "not tried yet"))
       a.addAction("OK"); await a.presentAlert()
     }
     if (i === 14 && await pick("Reset tiles, look and targets?", ["Reset"]) === 0) { s.cfg = JSON.parse(JSON.stringify(DEFAULTS)); store(s) }
