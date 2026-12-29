@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 4
+const VERSION = 5
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -42,7 +42,7 @@ function load() {
       tiles: Object.assign({}, DEFAULTS.tiles, c.tiles),
       goals: Object.assign({}, DEFAULTS.goals, c.goals)
     }),
-    data: s.data || {}, manual: s.manual || null, hist: s.hist || {}, feel: s.feel || null, told: s.told || {}
+    data: s.data || {}, manual: s.manual || null, last: s.last || null, hist: s.hist || {}, feel: s.feel || null, told: s.told || {}
   }
 }
 const store = s => FM.writeString(FILE, JSON.stringify(s))
@@ -426,8 +426,9 @@ async function menu(s) {
     if (i === 10) { c.push = !c.push; store(s) }
     if (i === 11) { c.open = c.open === "Dashboard" ? "Scriptable" : "Dashboard"; store(s) }
     if (i === 12) {
-      const a = new Alert(); a.title = r.at ? "Last sent " + r.at.toLocaleString() : "Nothing sent yet"
-      a.message = r.at ? s.data.raw || "The shortcut ran but sent nothing" : "Run the Cut data shortcut first."
+      const a = new Alert(), l = s.last, when = l ? new Date(l.at).toLocaleTimeString() : ""
+      a.title = r.at ? "Last sent " + r.at.toLocaleString() : l ? "Shortcut ran at " + when : "Nothing sent yet"
+      a.message = l && !l.n ? (l.text ? "It sent this, but I could not find any numbers:\n" + l.text : "It ran, but no text was attached to Run Script.") : r.at ? s.data.raw : "The shortcut has not reached this script yet."
       a.addAction("OK"); await a.presentAlert()
     }
     if (i === 13 && await pick("Reset tiles, look and targets?", ["Reset"]) === 0) { s.cfg = JSON.parse(JSON.stringify(DEFAULTS)); store(s) }
@@ -436,15 +437,31 @@ async function menu(s) {
 
 // ---------- start ----------
 const state = load()
-const sent = args.shortcutParameter || (args.plainTexts && args.plainTexts.length ? args.plainTexts.join("\n") : null)
+// a Shortcut can hand the numbers over as text, a list, a dictionary or a text file
+function asText(v) {
+  if (v === null || v === undefined || v === "") return null
+  if (Array.isArray(v)) return v.map(asText).filter(x => x).join("\n") || null
+  if (typeof v === "object") return Object.keys(v).map(k => typeof v[k] === "object" ? asText(v[k]) : /^[a-z]+$/i.test(k) && !/=/.test(v[k]) ? k + "=" + v[k] : String(v[k])).join("\n") || null
+  const t = String(v)
+  if (/^\/.*\.(txt|json)$/i.test(t.trim())) try { return FM.readString(t.trim()) } catch (e) {}
+  return t
+}
+let sent = asText(args.shortcutParameter) || asText(args.plainTexts)
+if (!sent && args.fileURLs && args.fileURLs.length) try { sent = FM.readString(args.fileURLs[0]) } catch (e) {}
+const inApp = config.runsInApp !== false && !config.runsWithSiri
 if (config.runsInWidget) {
   const f = fam(config.widgetFamily)
   Script.setWidget(build(f, keysFor(f, state, args.widgetParameter), state))
 } else if (sent) {
   const n = receive(sent, state)
+  state.last = { at: Date.now(), text: sent.slice(0, 300), n }; store(state)
   await notify(state)
   Script.setShortcutOutput(n + " readings saved")
 } else if (args.queryParameters && args.queryParameters.show === "why") await why(state)
-else await menu(state)
+else if (inApp) await menu(state)
+else {
+  state.last = { at: Date.now(), text: "", n: 0 }; store(state)
+  Script.setShortcutOutput("Cut Widget ran but no text was sent to it")
+}
 Script.complete()
 // end of Cut Widget
