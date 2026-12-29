@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 12
+const VERSION = 13
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -113,20 +113,30 @@ function unlock(text, key) {
 async function getNote(s, force) {
   if (!s.key) return "nokey"
   if (!force && s.note && Date.now() - (s.noteAt || 0) < 20 * 60000) return "ok"
-  // try the plain file first, then GitHub's other address
-  const from = [[NOTE + "?t=" + Date.now(), {}], ["https://api.github.com/repos/OJHarman03/cut-widget/contents/note.txt", { Accept: "application/vnd.github.raw" }]]
+  // phones and networks can hand the same file over differently, so read it several ways and use the first that opens
+  const API = "https://api.github.com/repos/OJHarman03/cut-widget/contents/note.txt", ask = (url, accept) => {
+    const q = new Request(url + "?t=" + Date.now()); q.timeoutInterval = 8
+    if (accept) q.headers = { Accept: accept }
+    return q
+  }
+  const ascii = b => { let t = ""; for (const c of b) t += String.fromCharCode(c); return t }
+  const ways = [
+    async () => ask(NOTE).loadString(),
+    async () => ascii((await ask(NOTE).load()).getBytes()),
+    async () => { const j = JSON.parse(await ask(API, "application/vnd.github+json").loadString()); return ascii(bytes(j.content)) },
+    async () => ask(API, "application/vnd.github.raw").loadString()
+  ]
   let res = "no signal"
-  for (const [url, headers] of from) {
+  for (const [i, way] of ways.entries()) {
     try {
-      const q = new Request(url); q.timeoutInterval = 8; q.headers = headers
-      const t = String(await q.loadString()).trim(), code = q.response ? q.response.statusCode : 0
-      if (!/^[A-Za-z0-9+\/=\s]{100,}$/.test(t)) { res = "GitHub said " + code; continue }
-      const n = unlock(t, s.key)
-      if (!n) { res = "wrong key"; break }
+      const t = String(await way()), code = (t.replace(/\s/g, "").match(/[A-Za-z0-9+\/]{200,}={0,2}/) || [""])[0]
+      if (!code) { res = "way " + (i + 1) + " got " + t.length + " " + t.slice(0, 14).replace(/\s+/g, " "); continue }
+      const n = unlock(code, s.key)
+      if (!n) { res = "wrong key"; continue }
       if (!s.note || n.at >= s.note.at) s.note = n
       s.noteAt = Date.now(); keepSafe(s); store(s)
       res = "ok"; break
-    } catch (e) { res = String((e && e.message) || e || "no signal").slice(0, 60) }
+    } catch (e) { res = "way " + (i + 1) + " " + String((e && e.message) || e || "failed").slice(0, 60) }
   }
   s.noteErr = res === "ok" ? null : res
   return res
