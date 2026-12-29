@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 3
+const VERSION = 4
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -221,7 +221,7 @@ function paint(family, keys, s) {
   }
   const text = (t, a, b, w, sz, col, how, heavy) => {
     t = String(t)
-    const f = Math.min(sz, w / Math.max(1, t.length * (heavy ? 0.6 : 0.54)))
+    const f = Math.min(sz, w / Math.max(1, t.length * (heavy ? 0.68 : 0.62)))
     x.setFont(heavy ? Font.blackRoundedSystemFont(f) : Font.semiboldRoundedSystemFont(f))
     x.setTextColor(new Color(col))
     how === "c" ? x.setTextAlignedCenter() : how === "r" ? x.setTextAlignedRight() : x.setTextAlignedLeft()
@@ -299,9 +299,9 @@ function paint(family, keys, s) {
       if (!t) return
       const b = top + i * (h + G)
       box(a, b, w, h, Math.min(16, h * 0.35))
-      text(t.t, a + 11, b + h / 2 - 14, w * 0.5 - 11, 12, "ffffff")
+      text(t.t, a + 11, b + h / 2 - 14, w * 0.56 - 11, 12, "ffffff")
       text(t.s, a + 11, b + h / 2 + 1, w * 0.5 - 11, 10.5, SOFT)
-      text(t.v, a + w * 0.48, b + h / 2 - 14, w * 0.52 - 11, 23, t.c, "r", true)
+      text(t.v, a + w * 0.55, b + h / 2 - 14, w * 0.45 - 11, 23, t.c, "r", true)
     })
     list.slice(4, 7).forEach((t, i) => cell(t, M + i * (w3 + G), top + hh + G, w3, h3))
     if (cfg.tip) {
