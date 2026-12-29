@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 10
+const VERSION = 11
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -53,8 +53,12 @@ function load() {
       tiles: Object.assign({}, DEFAULTS.tiles, c.tiles),
       goals: Object.assign({}, DEFAULTS.goals, c.goals)
     }),
-    data: s.data || {}, manual: s.manual || null, last: s.last || null, hist: s.hist || {}, feel: s.feel || null, told: s.told || {}, key: s.key || null, note: s.note || null, noteAt: s.noteAt || 0
+    data: s.data || {}, manual: s.manual || null, last: s.last || null, hist: s.hist || {}, feel: s.feel || null, told: s.told || {}, key: null, note: null, noteAt: 0
   }
+  // the key and message have their own place, so an older copy of this script still running somewhere cannot wipe them
+  const own = safe()
+  out.key = own.key || s.key || null; out.note = own.note || s.note || null; out.noteAt = own.noteAt || 0
+  if (!own.key && out.key) keepSafe(out)
   // version 8 layout: calories left in the protein row, and one tile for protein, carbs and fat. Done once
   if (!out.cfg.v8) {
     out.cfg.v8 = true
@@ -68,6 +72,9 @@ function load() {
   } else if (a && !a.joined) store(out)
   return out
 }
+const SAFE = "cut-widget-message"
+function safe() { try { return Keychain.contains(SAFE) ? JSON.parse(Keychain.get(SAFE)) || {} : {} } catch (e) { return {} } }
+function keepSafe(s) { try { Keychain.set(SAFE, JSON.stringify({ key: s.key, note: s.note, noteAt: s.noteAt })) } catch (e) {} }
 function store(s) {
   const t = JSON.stringify(Object.assign({}, s, { joined: true }))
   FM.writeString(FILE, t)
@@ -105,7 +112,7 @@ function unlock(text, key) {
 // returns "ok", or why not
 async function getNote(s, force) {
   if (!s.key) return "nokey"
-  if (!force && Date.now() - (s.noteAt || 0) < 20 * 60000) return "ok"
+  if (!force && s.note && Date.now() - (s.noteAt || 0) < 20 * 60000) return "ok"
   let res = "offline"
   try {
     const q = new Request(NOTE + "?t=" + Date.now()); q.timeoutInterval = 8
@@ -113,7 +120,7 @@ async function getNote(s, force) {
     if (!/^[A-Za-z0-9+\/=\s]{100,}$/.test(t)) return "none"
     const n = unlock(t, s.key)
     res = n ? "ok" : "wrongkey"
-    if (n) { if (!s.note || n.at >= s.note.at) s.note = n; s.noteAt = Date.now(); store(s) }
+    if (n) { if (!s.note || n.at >= s.note.at) s.note = n; s.noteAt = Date.now(); keepSafe(s) }
   } catch (e) {}
   return res
 }
@@ -264,11 +271,12 @@ function health(s) {
   if (x) return { bad: true, old: x.old, t: x.t + (c.length > 1 ? " +" + (c.length - 1) : "") }
   const note = noteNow(s)
   if (note) return { bad: false, t: note.title }
+  if (!s.key) return { bad: false, t: "Health message needs its key" }
   const d = s.hist[dayKey(new Date())] || {}, ok = []
   if (d.sleep !== undefined || d.score !== undefined) ok.push("sleep")
   if (d.heart !== undefined) ok.push("heart rate")
   if (d.oxygen !== undefined) ok.push("oxygen")
-  return { bad: false, t: ok.length ? "Nothing unusual: " + ok.join(", ") : "No sleep or heart data today" }
+  return { bad: false, t: ok.length ? "Nothing unusual: " + ok.join(", ") : "Waiting for the health message" }
 }
 // examples only, cut down by your foods to avoid
 const SOURCES = {
@@ -562,7 +570,7 @@ async function pasteIn(s) {
   let n = 0
   const key = t.match(/cutkey:([A-Za-z0-9+\/]{43}=)/)
   if (key) {
-    s.key = key[1]; s.noteAt = 0; store(s)
+    s.key = key[1]; s.noteAt = 0; keepSafe(s); store(s)
     const got = await getNote(s, true)
     a.title = got === "wrongkey" ? "That key doesn't fit" : "Key saved"
     a.message = got === "ok" ? "Today's message: " + s.note.title : got === "wrongkey" ? "Copy the whole key from Claude and try again." : "No message yet. It will appear after the next morning check."
@@ -631,6 +639,7 @@ async function menu(s) {
       const a = new Alert(), l = s.last, when = l ? new Date(l.at).toLocaleTimeString() : ""
       a.title = r.at ? "Last sent " + r.at.toLocaleString() : l ? "Shortcut ran at " + when : "Nothing sent yet"
       a.message = l && !l.n ? (l.text ? "It sent this, but I could not find any numbers:\n" + l.text : "It ran, but no text was attached to Run Script.") : r.at ? s.data.raw : "The shortcut has not reached this script yet."
+      a.message += "\n\nHealth message: " + (!s.key ? "no key saved" : s.note ? s.note.title + " (" + s.note.day + ")" : "key saved, no message yet")
       a.addAction("OK"); await a.presentAlert()
     }
     if (i === 14 && await pick("Reset tiles, look and targets?", ["Reset"]) === 0) { s.cfg = JSON.parse(JSON.stringify(DEFAULTS)); store(s) }
