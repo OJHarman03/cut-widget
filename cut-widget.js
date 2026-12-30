@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 14
+const VERSION = 15
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -151,6 +151,20 @@ const dayKey = d => d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate
 
 const dnum = id => { const p = id.split("-"); return Math.round(Date.UTC(+p[0], p[1] - 1, +p[2]) / 864e5) }
 // Reads "603 kcal", "1,234.5" or "1234,5". Blank gives null, so a missing reading never shows as 0.
+// ---------- the plan from Claude: arrives inside the encrypted message, so no personal numbers are in this file ----------
+const dayNo = t => { const p = String(t).split("-"); return dnum(+p[0] + "-" + +p[1] + "-" + +p[2]) }
+function planNow(s) {
+  const p = s.note && s.note.plan
+  if (!p || !p.start) return null
+  const now = new Date(), day = (p.week || {})[now.getDay()] || null
+  return Object.assign({}, p, { on: dnum(dayKey(now)) >= dayNo(p.start), day }) // day: [name, earliest hour, latest hour]
+}
+// your own numbers in Targets win over the plan
+function goalsNow(s) {
+  const g = Object.assign({}, s.cfg.goals), p = planNow(s)
+  if (p && p.on) for (const k of ["deficit", "min", "protein"]) if (!g[k] && p[k]) g[k] = p[k]
+  return g
+}
 function toNum(t) {
   const m = String(t).replace(/[\s\u00a0\u202f]/g, "").match(/-?\d[\d.,]*/)
   if (!m) return null
@@ -199,7 +213,7 @@ function receive(text, s, at) {
 
 // ---------- work out what to show ----------
 function readings(s) {
-  const v = (s.data && s.data.values) || {}, g = s.cfg.goals, now = new Date()
+  const v = (s.data && s.data.values) || {}, g = goalsNow(s), p = planNow(s), now = new Date()
   const at = s.data && s.data.at ? new Date(s.data.at) : null
   const fresh = !!at && dayKey(at) === dayKey(now)
   const t = k => fresh && v[k] !== undefined ? v[k] : null
@@ -217,12 +231,19 @@ function readings(s) {
   return {
     at, fresh, hour: now.getHours() + now.getMinutes() / 60, ate: today.ate || [], score: own("score"), weight, normal, active, hold, eaten: t("eaten"), protein: t("protein"),
     carbs: t("carbs"), fat: t("fat"), steps: t("steps"), sleep: own("sleep"),
-    heart: v.heart !== undefined ? v.heart : null, target, cut, g: cut === null ? g : Object.assign({}, g, { kcal: target })
+    heart: v.heart !== undefined ? v.heart : null, plan: p, want: g.deficit, train: !!(p && p.day) || (active || 0) > 300, target, cut, g: cut === null ? g : Object.assign({}, g, { kcal: target })
   }
 }
 // protein is your target. Fat is 30% of the day's calories and carbs are what is left
 function macroGoals(r) {
   const T = r.target, P = r.g.protein, fat = T ? T * 0.3 / 9 : 0
+  // on the plan: set carbs for training and rest days. Extra calories go mostly to carbs, and a short day trims fat first
+  if (r.cut !== null && r.plan && r.plan.on && r.plan.carbs) {
+    let c = r.plan.carbs[r.train ? 0 : 1], f = r.plan.fat || 75
+    const extra = T - (P || 0) * 4 - c * 4 - f * 9
+    if (extra >= 0) { c += extra * 0.8 / 4; f += extra * 0.2 / 9 } else { const cutFat = Math.min(-extra, (f - 60) * 9); f -= cutFat / 9; c -= (-extra - cutFat) / 4 }
+    return { protein: P || 0, fat: f, carbs: Math.max(0, c) }
+  }
   return { protein: P || 0, fat, carbs: T ? Math.max(0, (T - (P || T * 0.06) * 4 - fat * 9) / 4) : 0 }
 }
 const hm = x => { const m = Math.round(x * 60); return Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m" }
@@ -276,11 +297,22 @@ function concerns(s) {
   const st = odd("stress", 1), hv = odd("hrv", -1)
   if (st) out.push({ k: "stress", t: "Stress " + st[0] + ", usually " + st[1], why: "Your watch reads stress from your heartbeat, so hard training, alcohol, illness and a bad night raise it as well as worry. Do not skip meals, keep caffeine down and take a 20 minute walk." })
   if (hv) out.push({ k: "hrv", t: "HRV " + hv[0] + ", usually " + hv[1], why: "HRV is the tiny variation between heartbeats. Well below your usual often means you have not recovered yet. Train lighter today and get to bed early." })
-  const pg = s.cfg.goals.protein, fed = pg ? H.filter(d => d.n < t && d.n >= t - 4 && d.eaten > 1200 && d.protein !== undefined) : [], lowP = fed.filter(d => d.protein < pg * 0.7)
+  const pg = goalsNow(s).protein, fed = pg ? H.filter(d => d.n < t && d.n >= t - 4 && d.eaten > 1200 && d.protein !== undefined) : [], lowP = fed.filter(d => d.protein < pg * 0.7)
   if (lowP.length > 2) out.push({ k: "lowp", t: "Protein low " + lowP.length + " of " + fed.length + " days", why: "Those days were under " + int(pg * 0.7) + "g against your goal of " + int(pg) + "g. One day does not matter, but a run of them makes it harder to keep strength. Put a proper protein source in every meal." })
   const wk = (a, b) => H.filter(d => d.n > a && d.n <= b && d.weight).map(d => d.weight), w1 = wk(t - 7, t), w0 = wk(t - 14, t - 7)
   if (w1.length > 2 && w0.length > 2 && (mean(w0) - mean(w1)) / mean(w0) > 0.01) out.push({ k: "weight", t: "Losing weight too fast", why: "You are down " + (mean(w0) - mean(w1)).toFixed(1) + " kg on last week, over 1% of your bodyweight. Unless it is the first week of your cut, eat about 200 to 300 kcal more a day to protect your strength." })
-  const min = s.cfg.goals.min, low = min ? H.filter(d => d.n < t && d.n >= t - 3 && d.eaten && d.eaten < min) : []
+  // once the cut has run a fortnight, say when your weight means the plan should be looked at again
+  const pl = planNow(s)
+  if (pl && pl.on) {
+    const from = dayNo(pl.since || pl.start), W = H.filter(d => d.weight), a = W.filter(d => d.n <= from + 3 && d.n > from - 15).pop(), b = W[W.length - 1]
+    if (a && b && b.n - a.n >= 13) {
+      const lost = a.weight - b.weight, rate = lost / ((b.n - a.n) / 7), tell = " Tell Claude your latest weight and it will update your plan."
+      if (rate > 0.85) out.push({ k: "review", t: "Losing " + rate.toFixed(1) + "kg a week, too fast", why: "That is quicker than we want and could cost you strength. You need to eat a bit more." + tell })
+      else if (lost >= 1) out.push({ k: "review", old: true, t: "Down " + lost.toFixed(1) + "kg: time to review", why: "It is working, at about " + rate.toFixed(1) + "kg a week. As you get lighter you burn a little less, so the numbers need a check." + tell })
+      else if (b.n - a.n >= 20 && rate < 0.2) out.push({ k: "review", old: true, t: "Weight steady: time to review", why: "Three weeks with little change. First check everything is logged, including oils, sauces and drinks. If it is, the deficit needs a small change." + tell })
+    }
+  }
+  const min = goalsNow(s).min, low = min ? H.filter(d => d.n < t && d.n >= t - 3 && d.eaten && d.eaten < min) : []
   if (low.length > 1) out.push({ k: "low", t: "Under your minimum " + low.length + " days", why: low.length + " of the last 3 days were under " + int(min) + " kcal. Either food is missing from Cronometer or you need to eat more." })
   // Claude's message covers the overnight readings, so it replaces the phone's own guesses at them
   const note = noteNow(s)
@@ -358,6 +390,9 @@ function coach(s, r) {
   if (feel === "tired") return m("tired", "Take it easier today", nextUp, "You said you are tired. Train if you feel fine, but drop a set or two. No caffeine after lunch, eat your normal calories and aim for bed an hour earlier.")
   if (feel === "sore") return m("sore", "Sore: move, don't max out", nextUp, "Normal muscle soreness is fine to train around, so work a different muscle group. Sharp or joint pain is different: stop and get it checked.")
   if (!r.at) return m("setup", "Waiting for your data", "Run the Cut data shortcut")
+  // before a planned session that has not happened yet
+  const gym = r.plan && r.plan.day, sent = r.fresh && (r.active || 0) > 250
+  if (gym && !sent && !["tired", "stressed", "sore"].includes(feel) && h >= gym[1] && h < gym[2] && (r.carbs || 0) < (gym[1] < 10 ? 40 : 100)) return m("gym", "Fuel up for " + gym[0], "40 to 60g carbs, 1 to 2 hours before", "You usually train " + gym[0] + " today, and you have logged " + (r.carbs ? int(r.carbs) + "g of carbs" : "no carbs") + " so far. Good carbs: " + some("carbs", s) + ", or a bagel or banana. If you are resting today or have already trained, ignore this.")
   if (!plan) return m("night", "Kitchen closed, wind down", "Aim for 8 hours tonight")
   const { slot, left: now, pLeft, p5, kcal } = plan, low = slot === "Supper" || slot === "Breakfast" ? "light" : "protein", S = slot + ": "
   if (slot === "Supper" && !r.eaten) return m("nolog", "No food logged today", "Add what you've had to Cronometer")
@@ -365,7 +400,7 @@ function coach(s, r) {
   const proteins = " Good protein: " + some(low, s) + ".", carbs = " Good carbs: " + some("carbs", s) + "."
   if (!r.eaten) return m("meal" + slot, S + (slot === "Breakfast" ? "start with protein" : "get protein in"), slot === "Breakfast" || h < 12 ? "Aim for about " + (slot === "Breakfast" ? 30 : 40) + "g" : "No food logged yet today", "With no food logged I can only go by the time of day." + proteins + " It gets more exact once today's food is in Cronometer.")
   const g = (x, goal) => int(x) + "g of about " + int(goal) + "g"
-  const facts = "So far: " + int(r.eaten) + " of " + int(r.target || 0) + " kcal" + (r.cut !== null ? " (a " + int(r.cut) + " kcal deficit" + (r.cut < s.cfg.goals.deficit ? ", kept smaller so you do not eat under your resting calories" : "") + ")" : "") + (r.protein !== null && r.g.protein ? ", protein " + int(r.protein) + "g of " + int(r.g.protein) + "g" : "") + (r.carbs !== null ? ", carbs " + g(r.carbs, plan.carbT) : "") + (r.fat !== null ? ", fat " + g(r.fat, plan.fatT) : "") + "."
+  const facts = "So far: " + int(r.eaten) + " of " + int(r.target || 0) + " kcal" + (r.cut !== null ? " (a " + int(r.cut) + " kcal deficit" + (r.cut < r.want ? ", kept smaller so you stay above your minimum" : "") + ")" : "") + (r.protein !== null && r.g.protein ? ", protein " + int(r.protein) + "g of " + int(r.g.protein) + "g" : "") + (r.carbs !== null ? ", carbs " + g(r.carbs, plan.carbT) : "") + (r.fat !== null ? ", fat " + g(r.fat, plan.fatT) : "") + "."
   const size = kcal > 150 ? " Around " + int(kcal) + " kcal would suit this meal." + (slot === "Tea" ? " That leaves room for supper." : "") : ""
   const rest = c.some(k => ["sleep", "score", "heart", "hrv", "stress"].includes(k)) || (noteNow(s) || {}).rest ? " Your readings say you are under-recovered, so skip caffeine now and get an early night." : ""
   const veg = feel === "hungry" ? " Fill half the plate with veg, it keeps you full for few calories." : ""
@@ -579,7 +614,7 @@ async function menuTiles(s) {
 async function menuGoals(s) {
   const F = [["deficit", "Daily deficit", "For your cut, like 600. Your target becomes what you burn that day minus this. Leave blank when not cutting"], ["kcal", "Calories a day", "A fixed number. Leave blank to use what you burn. A daily deficit replaces it"], ["protein", "Protein (g)", ""], ["weight", "Goal weight (kg)", ""], ["steps", "Steps a day", ""], ["min", "Calorie minimum", "The coach warns you if you go under"], ["bmr", "Resting calories", "The BMR figure in your eufy app"]]
   for (;;) {
-    const g = s.cfg.goals, i = await pick("Targets", F.map(([k, n]) => n + ": " + (g[k] || "not set")))
+    const g = s.cfg.goals, p = planNow(s), i = await pick("Targets", F.map(([k, n]) => n + ": " + (g[k] || "not set")), p ? "Claude's plan " + (p.on ? "is on" : "starts " + p.start.split("-").reverse().join("/")) + ": " + int(p.deficit) + " deficit, never under " + int(p.min) + " kcal. A number you type here wins over the plan." : undefined)
     if (i < 0) return
     const k = F[i][0], v = await ask(F[i][1], F[i][2], g[k])
     if (v === undefined) continue
@@ -645,7 +680,7 @@ async function menu(s) {
     if (i === 6) {
       const v = await ask("Today's weight", "In kg. Your scales replace this once they sync.", r.weight ? r.weight.toFixed(1) : "")
       const kg = v === undefined ? null : toNum(v)
-      if (kg !== null && kg >= 30 && kg <= 300) { s.manual = { kg, seen: s.data.values ? s.data.values.weight : undefined }; store(s) }
+      if (kg !== null && kg >= 30 && kg <= 300) { s.manual = { kg, seen: s.data.values ? s.data.values.weight : undefined }; const id = dayKey(new Date()); s.hist[id] = Object.assign({}, s.hist[id], { weight: kg }); store(s) }
     }
     if (i === 7) {
       const id = dayKey(new Date()), was = s.hist[id] || {}, a = new Alert()
