@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 13
+const VERSION = 14
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -16,7 +16,7 @@ const DEFAULTS = {
     large: ["eaten", "active", "normal", "left", "weight", "steps", "macros"]
   },
   theme: "Glass", tip: true, push: true, open: "Dashboard", avoid: "",
-  goals: Object.assign({ kcal: 0, protein: 0, weight: 0, steps: 8000, bmr: 0, bmrAt: 0, min: 0 }, MINE.goals),
+  goals: Object.assign({ kcal: 0, deficit: 0, protein: 0, weight: 0, steps: 8000, bmr: 0, bmrAt: 0, min: 0 }, MINE.goals),
   usual: MINE.usual || { heart: 60, spread: 4 } // starting point until 10 days of your own readings are saved
 }
 const TILES = {
@@ -208,10 +208,16 @@ function readings(s) {
   const normal = g.bmr ? Math.round((g.bmr + (weight && g.bmrAt ? 10 * (weight - g.bmrAt) : 0)) * 1.2 / 10) * 10 : null
   const active = t("active")
   const hold = normal === null ? null : Math.round((normal + (active || 0)) / 10) * 10
+  // cutting: what you burn today minus your deficit, but never under your resting calories or your own minimum
+  let target = g.kcal || hold, cut = null
+  if (g.deficit > 0 && hold !== null) {
+    const rest = g.bmr + (weight && g.bmrAt ? 10 * (weight - g.bmrAt) : 0)
+    target = Math.min(hold, Math.max(hold - g.deficit, Math.ceil(Math.max(rest, g.min || 0) / 10) * 10)); cut = hold - target
+  }
   return {
     at, fresh, hour: now.getHours() + now.getMinutes() / 60, ate: today.ate || [], score: own("score"), weight, normal, active, hold, eaten: t("eaten"), protein: t("protein"),
     carbs: t("carbs"), fat: t("fat"), steps: t("steps"), sleep: own("sleep"),
-    heart: v.heart !== undefined ? v.heart : null, target: g.kcal || hold, g
+    heart: v.heart !== undefined ? v.heart : null, target, cut, g: cut === null ? g : Object.assign({}, g, { kcal: target })
   }
 }
 // protein is your target. Fat is 30% of the day's calories and carbs are what is left
@@ -227,7 +233,7 @@ function tile(k, r) {
   const left = r.target && r.eaten !== null ? r.target - r.eaten : null
   switch (k) {
     case "eaten": return { t: "Eaten", v: n(r.eaten), s: r.target ? "of " + int(r.target) : "kcal", f: share(r.eaten, r.target), c: COL.blue }
-    case "left": return { t: left !== null && left < 0 ? "Over" : "Left", v: left === null ? "–" : int(Math.abs(left)), s: r.g.kcal ? "to target" : "to hold", f: null, c: COL.yellow }
+    case "left": return { t: left !== null && left < 0 ? "Over" : "Left", v: left === null ? "–" : int(Math.abs(left)), s: r.cut !== null ? int(r.cut) + " deficit" : r.g.kcal ? "to target" : "to hold", f: null, c: COL.yellow }
     case "active": return { t: "Active", v: n(r.active), s: "kcal", f: null, c: COL.orange }
     case "normal": return { t: "Normal day", v: n(r.normal), s: "no exercise", f: null, c: COL.yellow }
     case "hold": return { t: "To hold", v: n(r.hold), s: "kcal today", f: null, c: COL.yellow }
@@ -345,6 +351,7 @@ function coach(s, r) {
   const feel = s.feel && s.feel.day === dayKey(new Date()) ? s.feel.k : null
   const left = r.g.kcal && r.eaten !== null ? r.g.kcal - r.eaten : null, p = r.g.protein && r.protein !== null ? r.g.protein - r.protein : null
   if (feel === "ill") return m("ill", "Rest today, no training", "Fluids, then plain food if you can", "Skip training until you feel better and do not cut calories while ill. Eat what you can manage. If you get worse or are worried, contact 111 or your GP. For chest pain, fainting or severe breathlessness, call 999.")
+  if (left !== null && left < 0 && r.active === null) return m("sync", "Has your workout synced?", "Open Garmin Connect for a moment", "You are " + int(-left) + " kcal over, but there are no active calories for today yet. If you have trained or walked much, your target will go up once Garmin syncs.")
   if (left !== null && left < 0) return m("over", "Over by " + int(-left) + " kcal", "Leave it there. Normal eating tomorrow", "One day over will not undo your progress. Do not skip meals tomorrow to make up for it.")
   if (r.eaten && r.g.min && r.eaten < r.g.min && h >= 20) return m("min", "Eat " + int(r.g.min - r.eaten) + " kcal more tonight", nextUp, "You are under your calorie minimum. Under-eating is the quickest way to lose strength on a cut.")
   if (feel === "stressed") return m("stressed", "Stressed: eat a proper meal", nextUp + ", then a walk", "Food will not fix stress, but skipping meals and extra caffeine make it worse. Have a normal meal with carbs and protein, take a 20 minute walk, and keep training to your main lift if you still want to go.")
@@ -358,7 +365,7 @@ function coach(s, r) {
   const proteins = " Good protein: " + some(low, s) + ".", carbs = " Good carbs: " + some("carbs", s) + "."
   if (!r.eaten) return m("meal" + slot, S + (slot === "Breakfast" ? "start with protein" : "get protein in"), slot === "Breakfast" || h < 12 ? "Aim for about " + (slot === "Breakfast" ? 30 : 40) + "g" : "No food logged yet today", "With no food logged I can only go by the time of day." + proteins + " It gets more exact once today's food is in Cronometer.")
   const g = (x, goal) => int(x) + "g of about " + int(goal) + "g"
-  const facts = "So far: " + int(r.eaten) + " of " + int(r.target || 0) + " kcal" + (r.protein !== null && r.g.protein ? ", protein " + int(r.protein) + "g of " + int(r.g.protein) + "g" : "") + (r.carbs !== null ? ", carbs " + g(r.carbs, plan.carbT) : "") + (r.fat !== null ? ", fat " + g(r.fat, plan.fatT) : "") + "."
+  const facts = "So far: " + int(r.eaten) + " of " + int(r.target || 0) + " kcal" + (r.cut !== null ? " (a " + int(r.cut) + " kcal deficit" + (r.cut < s.cfg.goals.deficit ? ", kept smaller so you do not eat under your resting calories" : "") + ")" : "") + (r.protein !== null && r.g.protein ? ", protein " + int(r.protein) + "g of " + int(r.g.protein) + "g" : "") + (r.carbs !== null ? ", carbs " + g(r.carbs, plan.carbT) : "") + (r.fat !== null ? ", fat " + g(r.fat, plan.fatT) : "") + "."
   const size = kcal > 150 ? " Around " + int(kcal) + " kcal would suit this meal." + (slot === "Tea" ? " That leaves room for supper." : "") : ""
   const rest = c.some(k => ["sleep", "score", "heart", "hrv", "stress"].includes(k)) || (noteNow(s) || {}).rest ? " Your readings say you are under-recovered, so skip caffeine now and get an early night." : ""
   const veg = feel === "hungry" ? " Fill half the plate with veg, it keeps you full for few calories." : ""
@@ -570,7 +577,7 @@ async function menuTiles(s) {
   }
 }
 async function menuGoals(s) {
-  const F = [["kcal", "Calories a day", "Leave blank to use what you burn"], ["protein", "Protein (g)", ""], ["weight", "Goal weight (kg)", ""], ["steps", "Steps a day", ""], ["min", "Calorie minimum", "The coach warns you if you go under"], ["bmr", "Resting calories", "The BMR figure in your eufy app"]]
+  const F = [["deficit", "Daily deficit", "For your cut, like 600. Your target becomes what you burn that day minus this. Leave blank when not cutting"], ["kcal", "Calories a day", "A fixed number. Leave blank to use what you burn. A daily deficit replaces it"], ["protein", "Protein (g)", ""], ["weight", "Goal weight (kg)", ""], ["steps", "Steps a day", ""], ["min", "Calorie minimum", "The coach warns you if you go under"], ["bmr", "Resting calories", "The BMR figure in your eufy app"]]
   for (;;) {
     const g = s.cfg.goals, i = await pick("Targets", F.map(([k, n]) => n + ": " + (g[k] || "not set")))
     if (i < 0) return
