@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 17
+const VERSION = 18
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -159,7 +159,8 @@ function planNow(s) {
   const now = new Date(), tom = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
   // the week can change on a date, for example when he is back at work
   const on = d => ((p.later && dnum(dayKey(d)) >= dayNo(p.later.from) ? p.later.week : p.week) || {})[d.getDay()] || null
-  return Object.assign({}, p, { on: dnum(dayKey(now)) >= dayNo(p.start), day: on(now), next: on(tom) }) // [name, from hour, to hour, reminder hour, carbs that count as fuelled, usual start]
+  return Object.assign({}, p, { on: dnum(dayKey(now)) >= dayNo(p.start), day: on(now), next: on(tom), close: p.later && p.later.close && dnum(dayKey(now)) >= dayNo(p.later.from) - 1 && now.getDay() < 5 ? p.later.close : 22 }) // close: when the kitchen shuts, earlier before a work day
+  // day and next: [name, from hour, to hour, reminder hour, carbs that count as fuelled, usual start]
 }
 // your own numbers in Targets win over the plan
 function goalsNow(s) {
@@ -360,7 +361,7 @@ function some(group, s) {
 // which meal comes next, from the clock and from when your calories last went up
 function nextMeal(r) {
   const had = (from, min) => r.ate.some(([h, k]) => h >= from && k >= min), h = r.hour
-  if (h < 4 || h >= 22) return null
+  if (h < 4 || h >= (r.plan ? r.plan.close : 22)) return null
   if (h < 10.5 && !had(4, 150)) return "Breakfast"
   if (h < 14.5 && !had(11.5, 250)) return "Lunch"
   // a late lunch can land after 16:30, so with a lot still to eat it is still tea next
