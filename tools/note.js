@@ -2,7 +2,7 @@
 // write: CUT_KEY=... node tools/note.js write message.json     check: CUT_KEY=... node tools/note.js read
 // plan:  CUT_KEY=... node tools/note.js plan plan.json   (changes the plan, keeps the message. "write" always carries the plan over)
 // home:  adds tonight's advice to today's message.   learned: replaces the notebook with a plain text file. Both keep everything else
-// message.json: {"day":"YYYY-MM-DD","level":"ok|watch|alert","rest":false,"title":"up to 32 characters","why":"up to 700 characters","tips":[{"when":"morning|aftergym|evening","title":"up to 32","line":"up to 40","why":"up to 450"}]}
+// message.json: {"day":"YYYY-MM-DD","level":"ok|watch|alert","rest":false,"title":"up to 32 characters","line":"what to do about it, up to 40","why":"up to 700 characters","tips":[{"when":"morning|aftergym|evening","title":"up to 32","line":"up to 40","why":"up to 450"}]}
 const fs = require("fs"), path = require("path"), nacl = require("./nacl.min.js")
 const OUT = path.join(__dirname, "..", "note.txt"), key = new Uint8Array(Buffer.from(process.env.CUT_KEY || "", "base64"))
 const stop = m => { console.error("Not saved: " + m); process.exit(1) }
@@ -30,7 +30,8 @@ for (const x of n.tips || []) {
   if (!x.line || x.line.length > 40) stop(x.when + " tip line must be 1 to 40 characters, it is " + (x.line || "").length)
   if (!x.why || x.why.length > 450) stop(x.when + " tip why must be 1 to 450 characters, it is " + (x.why || "").length)
 }
-const text = JSON.stringify({ v: 1, at: Date.now(), day: n.day, level: n.level, rest: !!n.rest, title: n.title, why: n.why, plan: plan || undefined, tips: n.tips && n.tips.length ? n.tips : undefined, learned: learned || undefined }).replace(/[^\x20-\x7e]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))
+if (n.line && n.line.length > 40) stop("line must be 40 characters or fewer, it is " + n.line.length)
+const text = JSON.stringify({ v: 1, at: Date.now(), day: n.day, level: n.level, rest: !!n.rest, title: n.title, line: n.line || undefined, why: n.why, plan: plan || undefined, tips: n.tips && n.tips.length ? n.tips : undefined, learned: learned || undefined }).replace(/[^\x20-\x7e]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))
 if (text.length > 8000) stop("message is too long")
 // always the same size, so the length gives nothing away
 const nonce = new Uint8Array(require("crypto").randomBytes(24)), box = nacl.secretbox(new Uint8Array(Buffer.from(text.padEnd(8000))), nonce, key)

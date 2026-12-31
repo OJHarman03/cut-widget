@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 18
+const VERSION = 19
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -321,19 +321,23 @@ function concerns(s) {
   const note = noteNow(s)
   if (note) {
     const rest = out.filter(x => !["oxygen", "heart", "sleep", "score", "stress", "hrv"].includes(x.k))
-    if (note.level !== "ok") rest.unshift({ k: "note", old: note.level === "watch" || note.age > 0, t: note.title, why: note.why + (note.age ? "\n(From yesterday morning.)" : "") })
+    if (note.level !== "ok") rest.unshift({ k: "note", old: note.level === "watch" || note.age > 0, t: note.title, d: note.line, why: note.why + (note.age ? "\n(From yesterday morning.)" : "") })
     return rest.sort((a, b) => (a.old ? 1 : 0) - (b.old ? 1 : 0))
   }
   return out.sort((a, b) => (a.old ? 1 : 0) - (b.old ? 1 : 0))
 }
 // the line that is always on the large widget. It only claims what it could check today
+const DO = {
+  oxygen: "Wear your watch snugly tonight", heart: "Go easier today and get an early night", sleep: "Eat as planned, no caffeine after lunch", score: "Drop a set or two, bed earlier tonight",
+  stress: "20 minute walk, and don't skip meals", hrv: "Train lighter and get to bed early", weight: "Eat 200 to 300 kcal more a day", low: "Eat more, or log what's missing", lowp: "Fix it at breakfast, not at tea", review: "Tell Claude and it updates your plan"
+}
 function health(s) {
   const c = concerns(s)
   // with more than one, take turns every half hour
   const x = c[Math.floor(Date.now() / 18e5) % (c.length || 1)]
-  if (x) return { bad: true, old: x.old, t: x.t + (c.length > 1 ? " +" + (c.length - 1) : "") }
+  if (x) return { bad: true, old: x.old, t: x.t + (c.length > 1 ? " +" + (c.length - 1) : ""), d: x.d || DO[x.k] || "" }
   const note = noteNow(s)
-  if (note) return { bad: false, t: note.title }
+  if (note) return { bad: false, t: note.title, d: note.line || "Train and eat as normal" }
   if (!s.key) return { bad: false, t: "Health message needs its key" }
   const d = s.hist[dayKey(new Date())] || {}, ok = []
   if (d.sleep !== undefined || d.score !== undefined) ok.push("sleep")
@@ -577,9 +581,11 @@ function paint(family, keys, s) {
     if (cfg.tip) {
       const y = H - M - 46
       const hl = health(s)
-      box(M, y - 36, W - M * 2, 29, 14)
-      text(hl.t, M + 13, y - 30, W - M * 2 - (hl.bad ? 92 : 26), 12.5, hl.bad ? hl.old ? COL.orange : COL.red : COL.mint)
-      if (hl.bad) text("See why", W - M - 73, y - 30, 60, 12.5, "ffffff", "r")
+      const tall = hl.d ? 48 : 29, ty = y - 7 - tall, tone = hl.bad ? hl.old ? COL.orange : COL.red : COL.mint
+      box(M, ty, W - M * 2, tall, hl.d ? 17 : 14)
+      text(hl.t, M + 13, ty + (hl.d ? 6 : 6), W - M * 2 - (hl.bad ? 88 : 26), hl.d ? 15 : 12.5, tone, "l", !!hl.d)
+      if (hl.d) text(hl.d, M + 13, ty + 26, W - M * 2 - 26, 12.5, "ffffff")
+      if (hl.bad) text("See why", W - M - 73, ty + 8, 60, 11.5, SOFT, "r")
       box(M, y, W - M * 2, 46, 17)
       text(msg.t, M + 13, y + 6, W - M * 2 - 26, 14, "ffffff", "l", true)
       text(msg.d, M + 13, y + 24, W - M * 2 - 26, 12.5, SOFT)
@@ -587,7 +593,7 @@ function paint(family, keys, s) {
   }
   return x.getImage()
 }
-const footer = s => s.cfg.tip ? 90 : 0
+const footer = s => s.cfg.tip ? 90 + (health(s).d ? 19 : 0) : 0
 function build(family, keys, s) {
   const w = new ListWidget()
   w.backgroundColor = new Color((THEMES[s.cfg.theme] || THEMES.Glass).base)
