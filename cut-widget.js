@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 16
+const VERSION = 17
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -159,7 +159,7 @@ function planNow(s) {
   const now = new Date(), tom = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
   // the week can change on a date, for example when he is back at work
   const on = d => ((p.later && dnum(dayKey(d)) >= dayNo(p.later.from) ? p.later.week : p.week) || {})[d.getDay()] || null
-  return Object.assign({}, p, { on: dnum(dayKey(now)) >= dayNo(p.start), day: on(now), next: on(tom) }) // [name, from hour, to hour, reminder hour, carbs that count as fuelled]
+  return Object.assign({}, p, { on: dnum(dayKey(now)) >= dayNo(p.start), day: on(now), next: on(tom) }) // [name, from hour, to hour, reminder hour, carbs that count as fuelled, usual start]
 }
 // your own numbers in Targets win over the plan
 function goalsNow(s) {
@@ -233,7 +233,7 @@ function readings(s) {
   return {
     at, fresh, hour: now.getHours() + now.getMinutes() / 60, ate: today.ate || [], score: own("score"), weight, normal, active, hold, eaten: t("eaten"), protein: t("protein"),
     carbs: t("carbs"), fat: t("fat"), steps: t("steps"), sleep: own("sleep"),
-    heart: v.heart !== undefined ? v.heart : null, plan: p, want: g.deficit, train: !!(p && p.day) || (active || 0) > 300, target, cut, g: cut === null ? g : Object.assign({}, g, { kcal: target })
+    heart: v.heart !== undefined ? v.heart : null, plan: p, want: g.deficit, train: !!(p && p.day) || (active || 0) > 450, target, cut, g: cut === null ? g : Object.assign({}, g, { kcal: target })
   }
 }
 // protein is your target. Fat is 30% of the day's calories and carbs are what is left
@@ -393,12 +393,14 @@ function coach(s, r) {
   if (feel === "sore") return m("sore", "Sore: move, don't max out", nextUp, "Normal muscle soreness is fine to train around, so work a different muscle group. Sharp or joint pain is different: stop and get it checked.")
   if (!r.at) return m("setup", "Waiting for your data", "Run the Cut data shortcut")
   // before a planned session that has not happened yet
-  const gym = r.plan && r.plan.day, sent = r.fresh && (r.active || 0) > 250
-  if (gym && !sent && !["tired", "stressed", "sore"].includes(feel) && h >= gym[1] && h < gym[2] && (r.carbs || 0) < (gym[4] || 60)) return m("gym", "Fuel up for " + gym[0], r.carbs ? "Only " + int(r.carbs) + "g carbs so far. Add 40 to 60g" : "No carbs logged. 40 to 60g beforehand", "You usually train " + gym[0] + " today, and you have logged " + (r.carbs ? int(r.carbs) + "g of carbs" : "no carbs") + " so far. Good carbs: " + some("carbs", s) + ", or a bagel or banana. If you are resting today or have already trained, ignore this.")
+  const gym = r.plan && r.plan.day, sent = r.fresh && (r.active || 0) > 250 && (!gym || h >= (gym[5] || gym[1]) + 0.5) // walking about at work is not a session
+  if (gym && !sent && !["tired", "stressed", "sore"].includes(feel) && h >= gym[1] && h < gym[2] && (r.carbs || 0) < (gym[4] || 60)) return m("gym", "Fuel up for " + gym[0], r.carbs >= 80 ? "Snack now: 40 to 60g of carbs" : r.carbs ? "Only " + int(r.carbs) + "g carbs so far. Add 40 to 60g" : "No carbs logged. 40 to 60g beforehand", "You usually train " + gym[0] + " today, and you have logged " + (r.carbs ? int(r.carbs) + "g of carbs" : "no carbs") + " so far. Good carbs: " + some("carbs", s) + ", or a bagel or banana. If you are resting today or have already trained, ignore this.")
   // Claude's own coaching for today, written from yesterday's food, training and sleep
   const note = noteNow(s), tip = w => note && !note.age && (note.tips || []).find(x => x.when === w), say2 = x => m("tip-" + x.when, x.title, x.line, x.why)
   if (h >= 5 && h < 11.5 && !sent && tip("morning")) return say2(tip("morning"))
-  if (sent && h < 17 && tip("aftergym")) return say2(tip("aftergym"))
+  // tonight's instruction, written after the day's session, stress and food are in. It leads until you have eaten tea
+  if (h >= 16.5 && tip("home") && plan && plan.slot === "Tea") return say2(tip("home"))
+  if (sent && h < 19 && plan && plan.slot !== "Supper" && tip("aftergym")) return say2(tip("aftergym"))
   const tomorrow = r.plan && r.plan.next
   if (!plan) return m("night", "Kitchen closed, wind down", tomorrow ? tomorrow[0][0].toUpperCase() + tomorrow[0].slice(1) + " tomorrow, so aim for 8 hours" : r.plan ? "Rest day tomorrow, so recover well" : "Aim for 8 hours tonight")
   const { slot, left: now, pLeft, p5, kcal } = plan, low = slot === "Supper" || slot === "Breakfast" ? "light" : "protein", S = slot + ": "
@@ -433,7 +435,7 @@ async function notify(s) {
   const m = coach(s, readings(s))
   // wait until the meal is near before sending it
   const soon = { mealBreakfast: 7, mealLunch: 11.5, mealTea: 16, mealSupper: 19.5 }[m.k] || 0
-  if (h >= 8 && h < 22 && readings(s).hour >= soon && !["ok", "setup", "nofood", "gym"].includes(m.k) && s.told.coach !== m.k + day && now - (s.told.at || 0) > 3 * 36e5) { s.told.coach = m.k + day; s.told.at = +now; await send(m.t, m.d) }
+  if (h >= 8 && h < 22 && readings(s).hour >= soon && !["ok", "setup", "nofood", "gym", "tip-home"].includes(m.k) && s.told.coach !== m.k + day && now - (s.told.at || 0) > 3 * 36e5) { s.told.coach = m.k + day; s.told.at = +now; await send(m.t, m.d) }
   await book(s, send)
   store(s)
 }
@@ -446,7 +448,7 @@ async function book(s) {
     for (const [i, g] of [[0, p.day], [1, p.next]]) {
       if (!g || !g[3]) continue
       const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, Math.floor(g[3]), Math.round(g[3] % 1 * 60))
-      if (at <= now || (!i && r.fresh && ((r.carbs || 0) >= (g[4] || 60) || (r.active || 0) > 250))) continue
+      if (at <= now || (!i && r.fresh && ((r.carbs || 0) >= (g[4] || 60) || ((r.active || 0) > 250 && r.hour >= (g[5] || g[1]) + 0.5)))) continue
       const n = new Notification(); n.identifier = ids[i]; n.title = g[0][0].toUpperCase() + g[0].slice(1) + " today"; n.body = "If you haven't had carbs yet, get 40 to 60g in now. Too close to the session and it just sits there."
       n.openURL = link("why"); n.setTriggerDate(at); await n.schedule()
     }
@@ -696,7 +698,7 @@ async function menu(s) {
   for (;;) {
     await sync(s)
     const c = s.cfg, r = readings(s)
-    const i = await pick("Cut widget", ["Preview", "How do I feel?", "What should I do now?", "Choose tiles", "Look: " + c.theme, "Targets", "Type in my weight", "Last night's sleep", "Paste from Claude", "Foods to avoid: " + (c.avoid || "none"), "Coach on widget: " + (c.tip ? "on" : "off"), "Notifications: " + (c.push ? "on" : "off"), "Tapping opens: " + c.open, "Check my data", "Reset settings"], "Version " + VERSION)
+    const i = await pick("Cut widget", ["Preview", "How do I feel?", "What should I do now?", "Choose tiles", "Look: " + c.theme, "Targets", "Type in my weight", "Last night's sleep", "Paste from Claude", "Foods to avoid: " + (c.avoid || "none"), "Coach on widget: " + (c.tip ? "on" : "off"), "Notifications: " + (c.push ? "on" : "off"), "Tapping opens: " + c.open, "Check my data", "Reset settings", "What Claude has learned"], "Version " + VERSION)
     if (i < 0) return
     if (i === 0) { const f = await pick("Which size?", ["Small", "Medium", "Large"]); if (f >= 0) await show(["small", "medium", "large"][f], s) }
     if (i === 1) await feeling(s)
@@ -736,6 +738,10 @@ async function menu(s) {
       a.title = r.at ? "Last sent " + r.at.toLocaleString() : l ? "Shortcut ran at " + when : "Nothing sent yet"
       a.message = l && !l.n ? (l.text ? "It sent this, but I could not find any numbers:\n" + l.text : "It ran, but no text was attached to Run Script.") : r.at ? s.data.raw : "The shortcut has not reached this script yet."
       a.message += "\n\nHealth message: " + (!s.key ? "no key saved" : s.note ? s.note.title + " (" + s.note.day + ")" : "key saved, but no message: " + (s.noteErr || "not tried yet"))
+      a.addAction("OK"); await a.presentAlert()
+    }
+    if (i === 15) {
+      const a = new Alert(); a.title = "What Claude has learned"; a.message = s.note && s.note.learned ? s.note.learned + "\n\nIf any of this is wrong, tell Claude and it will be corrected." : "Nothing yet. It fills in after the next morning check."
       a.addAction("OK"); await a.presentAlert()
     }
     if (i === 14 && await pick("Reset tiles, look and targets?", ["Reset"]) === 0) { s.cfg = JSON.parse(JSON.stringify(DEFAULTS)); store(s) }
