@@ -1,7 +1,7 @@
 // Encrypts the morning message for the widget. The key is never stored here: it comes from the CUT_KEY environment variable.
 // write: CUT_KEY=... node tools/note.js write message.json     check: CUT_KEY=... node tools/note.js read
 // plan:  CUT_KEY=... node tools/note.js plan plan.json   (changes the plan, keeps the message. "write" always carries the plan over)
-// message.json: {"day":"YYYY-MM-DD","level":"ok|watch|alert","rest":false,"title":"up to 32 characters","why":"up to 700 characters"}
+// message.json: {"day":"YYYY-MM-DD","level":"ok|watch|alert","rest":false,"title":"up to 32 characters","why":"up to 700 characters","tips":[{"when":"morning|aftergym|evening","title":"up to 32","line":"up to 40","why":"up to 450"}]}
 const fs = require("fs"), path = require("path"), nacl = require("./nacl.min.js")
 const OUT = path.join(__dirname, "..", "note.txt"), key = new Uint8Array(Buffer.from(process.env.CUT_KEY || "", "base64"))
 const stop = m => { console.error("Not saved: " + m); process.exit(1) }
@@ -18,9 +18,15 @@ if (!["ok", "watch", "alert"].includes(n.level)) stop("level must be ok, watch o
 if (!n.title || n.title.length > 32) stop("title must be 1 to 32 characters, it is " + (n.title || "").length)
 if (!n.why || n.why.length > 700) stop("why must be 1 to 700 characters, it is " + (n.why || "").length)
 if (plan && (!/^\d{4}-\d\d-\d\d$/.test(plan.start) || !(plan.deficit >= 0 && plan.deficit <= 750) || !(plan.min >= 1600))) stop("plan needs a start date, a deficit of 0 to 750 and a minimum of 1600 or more")
-const text = JSON.stringify({ v: 1, at: Date.now(), day: n.day, level: n.level, rest: !!n.rest, title: n.title, why: n.why, plan: plan || undefined }).replace(/[^\x20-\x7e]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))
-if (text.length > 3000) stop("message is too long")
+for (const x of n.tips || []) {
+  if (!["morning", "aftergym", "evening"].includes(x.when)) stop("tip when must be morning, aftergym or evening")
+  if (!x.title || x.title.length > 32) stop(x.when + " tip title must be 1 to 32 characters, it is " + (x.title || "").length)
+  if (!x.line || x.line.length > 40) stop(x.when + " tip line must be 1 to 40 characters, it is " + (x.line || "").length)
+  if (!x.why || x.why.length > 450) stop(x.when + " tip why must be 1 to 450 characters, it is " + (x.why || "").length)
+}
+const text = JSON.stringify({ v: 1, at: Date.now(), day: n.day, level: n.level, rest: !!n.rest, title: n.title, why: n.why, plan: plan || undefined, tips: n.tips && n.tips.length ? n.tips : undefined }).replace(/[^\x20-\x7e]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))
+if (text.length > 4500) stop("message is too long")
 // always the same size, so the length gives nothing away
-const nonce = new Uint8Array(require("crypto").randomBytes(24)), box = nacl.secretbox(new Uint8Array(Buffer.from(text.padEnd(3000))), nonce, key)
+const nonce = new Uint8Array(require("crypto").randomBytes(24)), box = nacl.secretbox(new Uint8Array(Buffer.from(text.padEnd(4500))), nonce, key)
 fs.writeFileSync(OUT, Buffer.concat([Buffer.from(nonce), Buffer.from(box)]).toString("base64") + "\n")
 console.log("Saved, encrypted")

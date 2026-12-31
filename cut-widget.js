@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 15
+const VERSION = 16
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -156,8 +156,10 @@ const dayNo = t => { const p = String(t).split("-"); return dnum(+p[0] + "-" + +
 function planNow(s) {
   const p = s.note && s.note.plan
   if (!p || !p.start) return null
-  const now = new Date(), day = (p.week || {})[now.getDay()] || null
-  return Object.assign({}, p, { on: dnum(dayKey(now)) >= dayNo(p.start), day }) // day: [name, earliest hour, latest hour]
+  const now = new Date(), tom = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  // the week can change on a date, for example when he is back at work
+  const on = d => ((p.later && dnum(dayKey(d)) >= dayNo(p.later.from) ? p.later.week : p.week) || {})[d.getDay()] || null
+  return Object.assign({}, p, { on: dnum(dayKey(now)) >= dayNo(p.start), day: on(now), next: on(tom) }) // [name, from hour, to hour, reminder hour, carbs that count as fuelled]
 }
 // your own numbers in Targets win over the plan
 function goalsNow(s) {
@@ -392,27 +394,35 @@ function coach(s, r) {
   if (!r.at) return m("setup", "Waiting for your data", "Run the Cut data shortcut")
   // before a planned session that has not happened yet
   const gym = r.plan && r.plan.day, sent = r.fresh && (r.active || 0) > 250
-  if (gym && !sent && !["tired", "stressed", "sore"].includes(feel) && h >= gym[1] && h < gym[2] && (r.carbs || 0) < (gym[1] < 10 ? 40 : 100)) return m("gym", "Fuel up for " + gym[0], "40 to 60g carbs, 1 to 2 hours before", "You usually train " + gym[0] + " today, and you have logged " + (r.carbs ? int(r.carbs) + "g of carbs" : "no carbs") + " so far. Good carbs: " + some("carbs", s) + ", or a bagel or banana. If you are resting today or have already trained, ignore this.")
-  if (!plan) return m("night", "Kitchen closed, wind down", "Aim for 8 hours tonight")
+  if (gym && !sent && !["tired", "stressed", "sore"].includes(feel) && h >= gym[1] && h < gym[2] && (r.carbs || 0) < (gym[4] || 60)) return m("gym", "Fuel up for " + gym[0], r.carbs ? "Only " + int(r.carbs) + "g carbs so far. Add 40 to 60g" : "No carbs logged. 40 to 60g beforehand", "You usually train " + gym[0] + " today, and you have logged " + (r.carbs ? int(r.carbs) + "g of carbs" : "no carbs") + " so far. Good carbs: " + some("carbs", s) + ", or a bagel or banana. If you are resting today or have already trained, ignore this.")
+  // Claude's own coaching for today, written from yesterday's food, training and sleep
+  const note = noteNow(s), tip = w => note && !note.age && (note.tips || []).find(x => x.when === w), say2 = x => m("tip-" + x.when, x.title, x.line, x.why)
+  if (h >= 5 && h < 11.5 && !sent && tip("morning")) return say2(tip("morning"))
+  if (sent && h < 17 && tip("aftergym")) return say2(tip("aftergym"))
+  const tomorrow = r.plan && r.plan.next
+  if (!plan) return m("night", "Kitchen closed, wind down", tomorrow ? tomorrow[0][0].toUpperCase() + tomorrow[0].slice(1) + " tomorrow, so aim for 8 hours" : r.plan ? "Rest day tomorrow, so recover well" : "Aim for 8 hours tonight")
   const { slot, left: now, pLeft, p5, kcal } = plan, low = slot === "Supper" || slot === "Breakfast" ? "light" : "protein", S = slot + ": "
   if (slot === "Supper" && !r.eaten) return m("nolog", "No food logged today", "Add what you've had to Cronometer")
-  if (slot === "Supper" && now !== null && now < 130 && pLeft < 20) return m("ok", "That's you done for today", "Calories and protein are covered")
-  const proteins = " Good protein: " + some(low, s) + ".", carbs = " Good carbs: " + some("carbs", s) + "."
-  if (!r.eaten) return m("meal" + slot, S + (slot === "Breakfast" ? "start with protein" : "get protein in"), slot === "Breakfast" || h < 12 ? "Aim for about " + (slot === "Breakfast" ? 30 : 40) + "g" : "No food logged yet today", "With no food logged I can only go by the time of day." + proteins + " It gets more exact once today's food is in Cronometer.")
+  if (slot === "Supper" && now !== null && now < 130 && pLeft < 20) return tip("evening") ? say2(tip("evening")) : m("ok", "That's you done for today", "Calories and protein are covered")
+  const proteins = ""
+  if (!r.eaten) return m("meal" + slot, h < 12 ? "Front-load your protein" : "Nothing logged yet today", h < 12 ? "40g by lunch makes tonight easy" : "Log it and I can plan the rest", "With no food logged I can only go by the time of day." + proteins + " It gets more exact once today's food is in Cronometer.")
   const g = (x, goal) => int(x) + "g of about " + int(goal) + "g"
   const facts = "So far: " + int(r.eaten) + " of " + int(r.target || 0) + " kcal" + (r.cut !== null ? " (a " + int(r.cut) + " kcal deficit" + (r.cut < r.want ? ", kept smaller so you stay above your minimum" : "") + ")" : "") + (r.protein !== null && r.g.protein ? ", protein " + int(r.protein) + "g of " + int(r.g.protein) + "g" : "") + (r.carbs !== null ? ", carbs " + g(r.carbs, plan.carbT) : "") + (r.fat !== null ? ", fat " + g(r.fat, plan.fatT) : "") + "."
   const size = kcal > 150 ? " Around " + int(kcal) + " kcal would suit this meal." + (slot === "Tea" ? " That leaves room for supper." : "") : ""
   const rest = c.some(k => ["sleep", "score", "heart", "hrv", "stress"].includes(k)) || (noteNow(s) || {}).rest ? " Your readings say you are under-recovered, so skip caffeine now and get an early night." : ""
   const veg = feel === "hungry" ? " Fill half the plate with veg, it keeps you full for few calories." : ""
-  const say = (title, d, why) => m("meal" + slot, S + title, d, why + " " + facts + size + rest + veg)
-  if (now !== null && now < 250) return say("keep it light", pLeft > 20 ? "Lean protein and veg" : "You're close to your calories", "You are nearly at your calories" + (r.g.kcal ? "" : " for holding your weight") + ". Still eat, just keep it small and lean." + proteins)
-  if (slot === "Tea" && h >= 19 && now > 900) return say("have a big one", int(now) + " kcal short today", "You are a long way under. Under-eating is the quickest way to lose strength, so have a full meal with protein and carbs, then supper." + proteins + carbs)
-  const over = plan.f > 0.12 ? "fat" : plan.c > 0.12 ? "carbs" : null
-  if (r.protein !== null && pLeft > 20 && plan.p < -0.08) return say("focus on protein", "Aim for " + p5 + "g" + (over ? ", go lighter on " + over : ", it's behind today"), "Protein is the thing furthest behind today." + (over ? " " + (over === "fat" ? "Fat is" : "Carbs are") + " running ahead, so make this meal mostly protein and veg." : "") + proteins)
-  if (over === "fat") return say("keep fat low", "Lean protein, go easy on oil", "Fat is running ahead of the rest of your day. Skip the cheese, fried food and extra oil." + proteins)
-  if (r.carbs !== null && plan.c < -0.1) return say("add more carbs", r.active > 350 ? "You've trained, so refuel" : "They're behind today", "Carbs are the thing furthest behind" + (r.active > 350 ? ", and you have burned " + int(r.active) + " active kcal. They fuel your next lifting session." : ".") + carbs)
-  if (over === "carbs") return say("lighter on carbs", "More protein and veg", "Carbs are running ahead of the rest of your day. That is not a problem in itself, just balance it out now." + proteins)
-  return say("balanced plate", "Protein, carbs and veg", "Nothing stands out today, so keep doing what you are doing." + proteins + carbs)
+  const say = (_, title, d, why) => m("meal" + slot, title, d, why + " " + facts + size + rest + veg)
+  // say what the numbers mean, not what protein is
+  const part = slot.toLowerCase(), pct = (v, goal) => Math.round(v / goal * 100) + "%", left2 = (v, goal) => int(Math.max(0, goal - v)), over = plan.f > 0.12 ? "fat" : plan.c > 0.12 && r.protein !== null && plan.p < 0 ? "carbs" : null
+  const nm = tomorrow ? tomorrow[0] : null
+  if (now !== null && now < 250) return say("", int(Math.max(0, now)) + " kcal left today", pLeft > 20 ? "Spend it on protein, " + int(pLeft) + "g to go" : "Protein's covered, so stop when full", "You are nearly at your calories" + (r.g.kcal ? "" : " for holding your weight") + ". If you are properly hungry, eat something lean rather than going to bed empty.")
+  if (slot === "Supper" && tip("evening") && pLeft < 45) return say2(tip("evening"))
+  if (slot === "Tea" && h >= 19 && now > 900) return say("", int(now) + " kcal still to eat", "This is where you lose strength", "A gap this big late in the day usually ends in under-eating. Have a full tea now and a proper supper. If you have eaten and not logged it, log it.")
+  if (r.protein !== null && pLeft > 20 && plan.p < -0.08) return say("", "Protein " + int(Math.max(1, r.g.protein * r.eaten / r.target - r.protein)) + "g behind pace", over === "fat" ? p5 + "g at " + part + ", only " + left2(r.fat, plan.fatT) + "g fat left" : slot === "Tea" || slot === "Lunch" ? p5 + "g at " + part + ", " + int(Math.max(0, pLeft - p5)) + "g after that" : p5 + "g now closes most of it", "You have eaten " + pct(r.eaten, r.target) + " of your calories but only " + pct(r.protein, r.g.protein) + " of your protein, so what is left has to be leaner than what you have had." + (over === "fat" ? " Fat is the reason: it is at " + pct(r.fat, plan.fatT) + ". Swap the fattier cut, cheese or pastry for something lean." : ""))
+  if (over === "fat") return say("", "Fat's at " + pct(r.fat, plan.fatT) + " already", "Carbs and lean protein from here", "Fat has run ahead of everything else. It does not hurt one day, but it crowds out the carbs that fuel your sessions.")
+  if (r.carbs !== null && plan.c < -0.1) return say("", (r.active > 350 ? "Refuel: " : "") + left2(r.carbs, plan.carbT) + "g carbs to go", nm ? "Have most now, it's " + nm + " tomorrow" : "Have most of them at this meal", "Carbs are the thing furthest behind" + (r.active > 350 ? " and you have burned " + int(r.active) + " active kcal" : "") + "." + (nm ? " What you eat tonight is what you train " + nm + " on tomorrow." : ""))
+  if (over === "carbs") return say("", "Carbs at " + pct(r.carbs, plan.carbT) + ", protein " + pct(r.protein, r.g.protein), "Flip it: protein first at " + part, "Nothing wrong with the carbs, you have just had them early. Build the next meal around protein.")
+  return say("", "On track: " + int(kcal || now || 0) + " kcal for " + part, p5 + "g protein keeps you there", "Protein, carbs and fat are all moving in step with your calories. Nothing to fix.")
 }
 // at most one coach message every 3 hours, and each concern once a day
 async function notify(s) {
@@ -423,8 +433,24 @@ async function notify(s) {
   const m = coach(s, readings(s))
   // wait until the meal is near before sending it
   const soon = { mealBreakfast: 7, mealLunch: 11.5, mealTea: 16, mealSupper: 19.5 }[m.k] || 0
-  if (h >= 8 && h < 22 && readings(s).hour >= soon && !["ok", "setup", "nofood"].includes(m.k) && s.told.coach !== m.k + day && now - (s.told.at || 0) > 3 * 36e5) { s.told.coach = m.k + day; s.told.at = +now; await send(m.t, m.d) }
+  if (h >= 8 && h < 22 && readings(s).hour >= soon && !["ok", "setup", "nofood", "gym"].includes(m.k) && s.told.coach !== m.k + day && now - (s.told.at || 0) > 3 * 36e5) { s.told.coach = m.k + day; s.told.at = +now; await send(m.t, m.d) }
+  await book(s, send)
   store(s)
+}
+// book the next pre-gym reminder with iOS, and cancel today's once you have eaten or trained
+async function book(s) {
+  try {
+    const p = planNow(s); if (!p) return
+    const now = new Date(), r = readings(s), ids = ["cut-gym-0", "cut-gym-1"]
+    Notification.removePending(ids)
+    for (const [i, g] of [[0, p.day], [1, p.next]]) {
+      if (!g || !g[3]) continue
+      const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, Math.floor(g[3]), Math.round(g[3] % 1 * 60))
+      if (at <= now || (!i && r.fresh && ((r.carbs || 0) >= (g[4] || 60) || (r.active || 0) > 250))) continue
+      const n = new Notification(); n.identifier = ids[i]; n.title = g[0][0].toUpperCase() + g[0].slice(1) + " today"; n.body = "If you haven't had carbs yet, get 40 to 60g in now. Too close to the session and it just sits there."
+      n.openURL = link("why"); n.setTriggerDate(at); await n.schedule()
+    }
+  } catch (e) {}
 }
 function link(show) { const u = URLScheme.forRunningScript(); return u + (u.includes("?") ? "&" : "?") + "show=" + show }
 
@@ -666,6 +692,7 @@ async function feeling(s) {
 }
 async function menu(s) {
   await getNote(s, true)
+  if (s.cfg.push) await book(s)
   for (;;) {
     await sync(s)
     const c = s.cfg, r = readings(s)
