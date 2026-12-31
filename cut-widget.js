@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 19
+const VERSION = 20
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -276,6 +276,9 @@ function tile(k, r) {
 // ---------- coach ----------
 const mean = a => a.reduce((x, y) => x + y, 0) / a.length
 // readings outside your normal, worst first. k is used so you are only notified once a day for each
+// hazards first: last night's health readings, then eating too little, then older or milder things, then food habits
+const RANK = { oxygen: 0, heart: 0, note: 0, sleep: 1, hrv: 1, stress: 1, score: 1, weight: 1, low: 1, lowp: 4, review: 5 }
+const serious = (a, b) => (RANK[a.k] + (a.old && a.k !== "review" ? 2 : 0)) - (RANK[b.k] + (b.old && b.k !== "review" ? 2 : 0))
 function concerns(s) {
   const out = [], t = dnum(dayKey(new Date())), H = Object.keys(s.hist).map(id => Object.assign({ n: dnum(id) }, s.hist[id])).sort((a, b) => a.n - b.n)
   const last = k => H.filter(d => d.n > t - 2 && d[k] !== undefined).pop()
@@ -322,9 +325,9 @@ function concerns(s) {
   if (note) {
     const rest = out.filter(x => !["oxygen", "heart", "sleep", "score", "stress", "hrv"].includes(x.k))
     if (note.level !== "ok") rest.unshift({ k: "note", old: note.level === "watch" || note.age > 0, t: note.title, d: note.line, why: note.why + (note.age ? "\n(From yesterday morning.)" : "") })
-    return rest.sort((a, b) => (a.old ? 1 : 0) - (b.old ? 1 : 0))
+    return rest.sort(serious)
   }
-  return out.sort((a, b) => (a.old ? 1 : 0) - (b.old ? 1 : 0))
+  return out.sort(serious)
 }
 // the line that is always on the large widget. It only claims what it could check today
 const DO = {
@@ -333,8 +336,8 @@ const DO = {
 }
 function health(s) {
   const c = concerns(s)
-  // with more than one, take turns every half hour
-  const x = c[Math.floor(Date.now() / 18e5) % (c.length || 1)]
+  // always the most serious one. The rest are counted beside it and listed under See why
+  const x = c[0]
   if (x) return { bad: true, old: x.old, t: x.t + (c.length > 1 ? " +" + (c.length - 1) : ""), d: x.d || DO[x.k] || "" }
   const note = noteNow(s)
   if (note) return { bad: false, t: note.title, d: note.line || "Train and eat as normal" }
@@ -398,8 +401,9 @@ function coach(s, r) {
   if (feel === "sore") return m("sore", "Sore: move, don't max out", nextUp, "Normal muscle soreness is fine to train around, so work a different muscle group. Sharp or joint pain is different: stop and get it checked.")
   if (!r.at) return m("setup", "Waiting for your data", "Run the Cut data shortcut")
   // before a planned session that has not happened yet
+  const poorly = (n => n && !n.age && n.level === "alert" && n.rest)(noteNow(s)) // no gym nudges on a day the health message says to back off
   const gym = r.plan && r.plan.day, sent = r.fresh && (r.active || 0) > 250 && (!gym || h >= (gym[5] || gym[1]) + 0.5) // walking about at work is not a session
-  if (gym && !sent && !["tired", "stressed", "sore"].includes(feel) && h >= gym[1] && h < gym[2] && (r.carbs || 0) < (gym[4] || 60)) return m("gym", "Fuel up for " + gym[0], r.carbs >= 80 ? "Snack now: 40 to 60g of carbs" : r.carbs ? "Only " + int(r.carbs) + "g carbs so far. Add 40 to 60g" : "No carbs logged. 40 to 60g beforehand", "You usually train " + gym[0] + " today, and you have logged " + (r.carbs ? int(r.carbs) + "g of carbs" : "no carbs") + " so far. Good carbs: " + some("carbs", s) + ", or a bagel or banana. If you are resting today or have already trained, ignore this.")
+  if (gym && !poorly && !sent && !["tired", "stressed", "sore"].includes(feel) && h >= gym[1] && h < gym[2] && (r.carbs || 0) < (gym[4] || 60)) return m("gym", "Fuel up for " + gym[0], r.carbs >= 80 ? "Snack now: 40 to 60g of carbs" : r.carbs ? "Only " + int(r.carbs) + "g carbs so far. Add 40 to 60g" : "No carbs logged. 40 to 60g beforehand", "You usually train " + gym[0] + " today, and you have logged " + (r.carbs ? int(r.carbs) + "g of carbs" : "no carbs") + " so far. Good carbs: " + some("carbs", s) + ", or a bagel or banana. If you are resting today or have already trained, ignore this.")
   // Claude's own coaching for today, written from yesterday's food, training and sleep
   const note = noteNow(s), tip = w => note && !note.age && (note.tips || []).find(x => x.when === w), say2 = x => m("tip-" + x.when, x.title, x.line, x.why)
   if (h >= 5 && h < 11.5 && !sent && tip("morning")) return say2(tip("morning"))
@@ -451,7 +455,7 @@ async function book(s) {
     const now = new Date(), r = readings(s), ids = ["cut-gym-0", "cut-gym-1"]
     Notification.removePending(ids)
     for (const [i, g] of [[0, p.day], [1, p.next]]) {
-      if (!g || !g[3]) continue
+      if (!g || !g[3] || (!i && (n => n && !n.age && n.level === "alert" && n.rest)(noteNow(s)))) continue
       const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, Math.floor(g[3]), Math.round(g[3] % 1 * 60))
       if (at <= now || (!i && r.fresh && ((r.carbs || 0) >= (g[4] || 60) || ((r.active || 0) > 250 && r.hour >= (g[5] || g[1]) + 0.5)))) continue
       const n = new Notification(); n.identifier = ids[i]; n.title = g[0][0].toUpperCase() + g[0].slice(1) + " today"; n.body = "If you haven't had carbs yet, get 40 to 60g in now. Too close to the session and it just sits there."
