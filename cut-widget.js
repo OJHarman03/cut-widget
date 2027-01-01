@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 20
+const VERSION = 21
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -709,7 +709,7 @@ async function menu(s) {
   for (;;) {
     await sync(s)
     const c = s.cfg, r = readings(s)
-    const i = await pick("Cut widget", ["Preview", "How do I feel?", "What should I do now?", "Choose tiles", "Look: " + c.theme, "Targets", "Type in my weight", "Last night's sleep", "Paste from Claude", "Foods to avoid: " + (c.avoid || "none"), "Coach on widget: " + (c.tip ? "on" : "off"), "Notifications: " + (c.push ? "on" : "off"), "Tapping opens: " + c.open, "Check my data", "Reset settings", "What Claude has learned"], "Version " + VERSION)
+    const i = await pick("Cut widget", ["Preview", "How do I feel?", "What should I do now?", "Choose tiles", "Look: " + c.theme, "Targets", "Type in my weight", "Last night's sleep", "Paste from Claude", "Foods to avoid: " + (c.avoid || "none"), "Coach on widget: " + (c.tip ? "on" : "off"), "Notifications: " + (c.push ? "on" : "off"), "Tapping opens: " + c.open, "Check my data", "Reset settings", "What Claude has learned", "This week's teas"], "Version " + VERSION)
     if (i < 0) return
     if (i === 0) { const f = await pick("Which size?", ["Small", "Medium", "Large"]); if (f >= 0) await show(["small", "medium", "large"][f], s) }
     if (i === 1) await feeling(s)
@@ -749,6 +749,10 @@ async function menu(s) {
       a.title = r.at ? "Last sent " + r.at.toLocaleString() : l ? "Shortcut ran at " + when : "Nothing sent yet"
       a.message = l && !l.n ? (l.text ? "It sent this, but I could not find any numbers:\n" + l.text : "It ran, but no text was attached to Run Script.") : r.at ? s.data.raw : "The shortcut has not reached this script yet."
       a.message += "\n\nHealth message: " + (!s.key ? "no key saved" : s.note ? s.note.title + " (" + s.note.day + ")" : "key saved, but no message: " + (s.noteErr || "not tried yet"))
+      a.addAction("OK"); await a.presentAlert()
+    }
+    if (i === 16) {
+      const a = new Alert(); a.title = "This week's teas"; a.message = s.note && s.note.kitchen ? s.note.kitchen : "Nothing planned yet. Claude sends a plan on Saturday."
       a.addAction("OK"); await a.presentAlert()
     }
     if (i === 15) {
