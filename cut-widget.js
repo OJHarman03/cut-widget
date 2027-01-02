@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 21
+const VERSION = 22
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -312,10 +312,10 @@ function concerns(s) {
   if (pl && pl.on) {
     const from = dayNo(pl.since || pl.start), W = H.filter(d => d.weight), a = W.filter(d => d.n <= from + 3 && d.n > from - 15).pop(), b = W[W.length - 1]
     if (a && b && b.n - a.n >= 13) {
-      const lost = a.weight - b.weight, rate = lost / ((b.n - a.n) / 7), tell = " Tell Claude your latest weight and it will update your plan."
-      if (rate > 0.85) out.push({ k: "review", t: "Losing " + rate.toFixed(1) + "kg a week, too fast", why: "That is quicker than we want and could cost you strength. You need to eat a bit more." + tell })
+      const lost = a.weight - b.weight, rate = lost / ((b.n - a.n) / 7), plan = (goalsNow(s).deficit || 500) * 7 / 7700, tell = " Tell Claude your latest weight and it will update your plan."
+      if (rate > Math.max(0.5, plan * 1.7)) out.push({ k: "review", t: "Losing " + rate.toFixed(1) + "kg a week: too fast", why: "That is quicker than we want and could cost you strength. You need to eat a bit more." + tell })
       else if (lost >= 1) out.push({ k: "review", old: true, t: "Down " + lost.toFixed(1) + "kg: time to review", why: "It is working, at about " + rate.toFixed(1) + "kg a week. As you get lighter you burn a little less, so the numbers need a check." + tell })
-      else if (b.n - a.n >= 20 && rate < 0.2) out.push({ k: "review", old: true, t: "Weight steady: time to review", why: "Three weeks with little change. First check everything is logged, including oils, sauces and drinks. If it is, the deficit needs a small change." + tell })
+      else if (b.n - a.n >= 27 && rate < plan * 0.4) out.push({ k: "review", old: true, t: "Weight steady: time to review", why: "Four weeks with little change. First check everything is logged, including oils, sauces and drinks. If it is, the deficit needs a small change." + tell })
     }
   }
   const min = goalsNow(s).min, low = min ? H.filter(d => d.n < t && d.n >= t - 3 && d.eaten && d.eaten < min) : []
