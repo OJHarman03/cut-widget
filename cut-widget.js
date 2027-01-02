@@ -1,5 +1,5 @@
 // Cut Widget for Scriptable
-const VERSION = 22
+const VERSION = 23
 // Personal settings come from the small loader script on the phone, never from this file.
 const MINE = typeof MY === "object" && MY ? MY : {}
 // Tap play to open the settings menu. You never need to edit this code.
@@ -154,8 +154,10 @@ const dnum = id => { const p = id.split("-"); return Math.round(Date.UTC(+p[0], 
 // ---------- the plan from Claude: arrives inside the encrypted message, so no personal numbers are in this file ----------
 const dayNo = t => { const p = String(t).split("-"); return dnum(+p[0] + "-" + +p[1] + "-" + +p[2]) }
 function planNow(s) {
-  const p = s.note && s.note.plan
+  let p = s.note && s.note.plan
   if (!p || !p.start) return null
+  // the plan can move on by itself on set dates
+  for (const x of p.steps || []) if (x.from && dnum(dayKey(new Date())) >= dayNo(x.from)) p = Object.assign({}, p, x, { since: x.from })
   const now = new Date(), tom = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
   // the week can change on a date, for example when he is back at work
   const on = d => ((p.later && dnum(dayKey(d)) >= dayNo(p.later.from) ? p.later.week : p.week) || {})[d.getDay()] || null
@@ -653,7 +655,7 @@ async function menuTiles(s) {
 async function menuGoals(s) {
   const F = [["deficit", "Daily deficit", "For your cut, like 600. Your target becomes what you burn that day minus this. Leave blank when not cutting"], ["kcal", "Calories a day", "A fixed number. Leave blank to use what you burn. A daily deficit replaces it"], ["protein", "Protein (g)", ""], ["weight", "Goal weight (kg)", ""], ["steps", "Steps a day", ""], ["min", "Calorie minimum", "The coach warns you if you go under"], ["bmr", "Resting calories", "The BMR figure in your eufy app"]]
   for (;;) {
-    const g = s.cfg.goals, p = planNow(s), i = await pick("Targets", F.map(([k, n]) => n + ": " + (g[k] || "not set")), p ? "Claude's plan " + (p.on ? "is on" : "starts " + p.start.split("-").reverse().join("/")) + ": " + int(p.deficit) + " deficit, never under " + int(p.min) + " kcal. A number you type here wins over the plan." : undefined)
+    const g = s.cfg.goals, p = planNow(s), i = await pick("Targets", F.map(([k, n]) => n + ": " + (g[k] || "not set")), p ? "Claude's plan " + (p.on ? "is on" : "starts " + p.start.split("-").reverse().join("/")) + ": " + int(p.deficit) + " deficit, never under " + int(p.min) + " kcal. " + (x => x ? "From " + x.from.split("-").reverse().join("/") + ": " + int(x.deficit) + " deficit, never under " + int(x.min) + ". " : "")((p.steps || []).find(x => dnum(dayKey(new Date())) < dayNo(x.from))) + "A number you type here wins over the plan." : undefined)
     if (i < 0) return
     const k = F[i][0], v = await ask(F[i][1], F[i][2], g[k])
     if (v === undefined) continue

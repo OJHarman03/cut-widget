@@ -19,12 +19,13 @@ if (cmd === "home" && (!was || was.day !== given.day)) stop("today's message is 
 const n = cmd === "write" ? given : cmd === "home" ? Object.assign({}, was, { tips: (was.tips || []).filter(x => !given.tips.some(y => y.when === x.when)).concat(given.tips) }) : was
 const plan = cmd === "plan" ? given : was && was.plan, learned = cmd === "learned" ? file.trim() : was && was.learned, kitchen = cmd === "kitchen" ? file.trim() : was && was.kitchen
 if (kitchen && kitchen.length > 1800) stop("the kitchen list must be 1800 characters or fewer, it is " + kitchen.length)
-if (learned && learned.length > 2400) stop("the notebook must be 2400 characters or fewer, it is " + learned.length + ". Merge or drop old lines")
+if (learned && learned.length > 3000) stop("the notebook must be 3000 characters or fewer, it is " + learned.length + ". Merge or drop old lines")
 if (!/^\d{4}-\d\d-\d\d$/.test(n.day)) stop("day must be YYYY-MM-DD")
 if (!["ok", "watch", "alert"].includes(n.level)) stop("level must be ok, watch or alert")
 if (!n.title || n.title.length > 32) stop("title must be 1 to 32 characters, it is " + (n.title || "").length)
 if (!n.why || n.why.length > 700) stop("why must be 1 to 700 characters, it is " + (n.why || "").length)
 if (plan && (!/^\d{4}-\d\d-\d\d$/.test(plan.start) || !(plan.deficit >= 0 && plan.deficit <= 750) || !(plan.min >= 1600))) stop("plan needs a start date, a deficit of 0 to 750 and a minimum of 1600 or more")
+for (const x of plan && plan.steps || []) if (!/^\d{4}-\d\d-\d\d$/.test(x.from) || !(x.deficit >= 0 && x.deficit <= 750) || !(x.min >= 1600)) stop("each step needs a from date, a deficit of 0 to 750 and a minimum of 1600 or more")
 for (const x of n.tips || []) {
   if (!["morning", "aftergym", "home", "evening"].includes(x.when)) stop("tip when must be morning, aftergym, home or evening")
   if (!x.title || x.title.length > 32) stop(x.when + " tip title must be 1 to 32 characters, it is " + (x.title || "").length)
